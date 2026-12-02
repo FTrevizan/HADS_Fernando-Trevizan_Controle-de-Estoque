@@ -3,11 +3,17 @@ import { pool } from '../db.js';
 import { autenticar, exigirPerfil } from '../middleware/auth.js';
 
 const router = Router();
+
+// Todas as rotas daqui exigem login e um desses perfis
 router.use(autenticar, exigirPerfil('ADMINISTRADOR', 'ALMOXARIFADO', 'COMPRAS'));
 
+// GET / -> retorna todos os dados do painel inicial
 router.get('/', async (req, res) => {
   try {
+    // Roda as 4 consultas ao mesmo tempo (mais rápido)
     const [resumo, estoqueBaixo, validade, ultimas] = await Promise.all([
+
+      // 1) Contadores dos cards do painel
       pool.query(
         `SELECT
            (SELECT COUNT(*) FROM produto WHERE ativo)::int AS produtos_ativos,
@@ -27,6 +33,8 @@ router.get('/', async (req, res) => {
              WHERE status = 'CONCLUIDA'
                AND data_conclusao >= date_trunc('month', CURRENT_DATE))::int AS movimentacoes_mes`
       ),
+
+      // 2) Top 8 produtos abaixo do estoque mínimo (o que falta mais primeiro)
       pool.query(
         `SELECT id_produto, codigo, nome, tamanho, unidade_medida, estoque_atual, estoque_min
            FROM produto
@@ -34,6 +42,8 @@ router.get('/', async (req, res) => {
           ORDER BY (estoque_min - estoque_atual) DESC, nome
           LIMIT 8`
       ),
+
+      // 3) EPIs vencidos ou que vencem nos próximos 30 dias
       pool.query(
         `SELECT id_produto, codigo, nome, tamanho, validade, estoque_atual,
                 (validade - CURRENT_DATE) AS dias_restantes
@@ -43,6 +53,8 @@ router.get('/', async (req, res) => {
           ORDER BY validade
           LIMIT 8`
       ),
+
+      // 4) Últimas 8 movimentações concluídas, com quem retirou e quem registrou
       pool.query(
         `SELECT m.id_movimentacao, m.operacao, m.quantidade, m.data_conclusao AS data,
                 p.codigo, p.nome AS produto, p.tamanho,
@@ -57,6 +69,7 @@ router.get('/', async (req, res) => {
       ),
     ]);
 
+    // Envia tudo junto para o front-end
     res.json({
       resumo: resumo.rows[0],
       estoque_baixo: estoqueBaixo.rows,

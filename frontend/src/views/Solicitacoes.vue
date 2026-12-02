@@ -1,27 +1,39 @@
+<!-- ============================================================
+     Tela SOLICITAÇÕES (lado do almoxarifado)
+     Lista os pedidos feitos pelos funcionários e permite
+     ATENDER (entregar o material e baixar o estoque) ou CANCELAR.
+     Usa as rotas /api/solicitacoes.
+     ============================================================ -->
+
 <script setup>
 import { ref, watch, onMounted } from 'vue';
 import api from '../api.js';
 import Topo from '../components/Topo.vue';
 
-const lista = ref([]);
-const funcionarios = ref([]);
+const lista = ref([]);          // solicitações exibidas
+const funcionarios = ref([]);   // opções de "quem está retirando"
 
-const status = ref('PENDENTE');
+const status = ref('PENDENTE'); // filtro (começa mostrando os pendentes)
 const erro = ref('');
 const sucesso = ref('');
 
 const carregando = ref(false);
 const salvando = ref(false);
 
+// Controle do atendimento:
+// atendendo = id da solicitação com a linha de atendimento aberta
+// retirada  = funcionário escolhido como quem está retirando
 const atendendo = ref(null);
 const retirada = ref('');
 
+// Textos amigáveis para cada status
 const rotulos = {
     PENDENTE: 'Aguardando',
     CONCLUIDA: 'Entregue',
     CANCELADA: 'Cancelado'
 };
 
+// Busca as solicitações do status escolhido e fecha qualquer atendimento aberto
 async function carregar() {
     erro.value = '';
     carregando.value = true;
@@ -42,6 +54,7 @@ async function carregar() {
     }
 }
 
+// Busca os funcionários ativos para o select de quem está retirando
 async function carregarFuncionarios() {
     try {
         const { data } = await api.get('/funcionarios', {
@@ -55,16 +68,20 @@ async function carregarFuncionarios() {
     }
 }
 
+// Data e hora no padrão brasileiro
 function dataFormatada(data) {
     return data
         ? new Date(data).toLocaleString('pt-BR')
         : '—';
 }
 
+// Monta "código - nome (tamanho)"
 function nomeProduto(s) {
     return `${s.codigo} - ${s.produto}${s.tamanho ? ` (${s.tamanho})` : ''}`;
 }
 
+// Abre a linha de atendimento embaixo do pedido.
+// Já deixa selecionado o próprio solicitante como quem vai retirar.
 function abrirAtender(s) {
     erro.value = '';
     sucesso.value = '';
@@ -73,6 +90,7 @@ function abrirAtender(s) {
     retirada.value = s.id_func_solicitante;
 }
 
+// Confirma a entrega: a API conclui a solicitação e baixa o estoque
 async function confirmarAtender(s) {
     if (!retirada.value) {
         erro.value = 'Selecione o funcionário que está retirando o produto.';
@@ -91,12 +109,14 @@ async function confirmarAtender(s) {
             }
         );
 
+        // Recarrega a lista (o pedido sai dos pendentes) e mostra o novo estoque
         await carregar();
 
         sucesso.value =
             `Entrega registrada com sucesso! Estoque atual: ${data.estoque_atual}.`;
 
     } catch (e) {
+        // Ex.: "Estoque insuficiente" ou "EPI com validade vencida"
         erro.value = e.response?.data?.erro ||
             'Não foi possível atender a solicitação.';
     } finally {
@@ -104,6 +124,7 @@ async function confirmarAtender(s) {
     }
 }
 
+// Cancela o pedido (pede confirmação); o estoque não é alterado
 async function cancelar(s) {
     if (!confirm(`Cancelar o pedido de ${s.solicitante}?`)) {
         return;
@@ -127,11 +148,13 @@ async function cancelar(s) {
     }
 }
 
+// Ao trocar o filtro de status, limpa a mensagem de sucesso e recarrega
 watch(status, () => {
     sucesso.value = '';
     carregar();
 });
 
+// Ao abrir a tela: carrega funcionários e solicitações ao mesmo tempo
 onMounted(async () => {
     await Promise.all([
         carregarFuncionarios(),
@@ -148,6 +171,7 @@ onMounted(async () => {
         <div class="titulo">
             <h2>Solicitações</h2>
 
+            <!-- Filtro de status -->
             <select v-model="status">
                 <option value="PENDENTE">Aguardando atendimento</option>
                 <option value="CONCLUIDA">Entregues</option>
@@ -180,6 +204,7 @@ onMounted(async () => {
                 </thead>
 
                 <tbody>
+                    <!-- Para cada pedido: linha principal + linha de atendimento (quando aberta) -->
                     <template v-for="s in lista" :key="s.id_movimentacao">
                         <tr>
                             <td>
@@ -202,6 +227,7 @@ onMounted(async () => {
                                 {{ s.quantidade }}
                             </td>
 
+                            <!-- Estoque em vermelho se for pendente e não houver quantidade suficiente -->
                             <td :class="{
                                 falta: s.status === 'PENDENTE'
                                     && s.estoque_atual < s.quantidade
@@ -210,11 +236,13 @@ onMounted(async () => {
                                 {{ s.unidade_medida }}
                             </td>
 
+                            <!-- Selo colorido do status (a classe vem do próprio status em minúsculo) -->
                             <td>
                                 <span :class="['selo', s.status.toLowerCase()]">
                                     {{ rotulos[s.status] }}
                                 </span>
 
+                                <!-- Nos entregues, mostra quem retirou e quem atendeu -->
                                 <small v-if="s.status === 'CONCLUIDA'">
                                     Retirado por {{ s.retirou }}
                                     <br>
@@ -222,6 +250,7 @@ onMounted(async () => {
                                 </small>
                             </td>
 
+                            <!-- Ações só aparecem para pedidos pendentes -->
                             <td class="acoes">
                                 <template v-if="s.status === 'PENDENTE'">
 
@@ -237,6 +266,7 @@ onMounted(async () => {
                             </td>
                         </tr>
 
+                        <!-- Linha de atendimento: escolher quem retira e confirmar a entrega -->
                         <tr v-if="atendendo === s.id_movimentacao" class="atender">
                             <td colspan="7">
 
@@ -293,6 +323,7 @@ onMounted(async () => {
     </main>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
 .conteudo {
     padding: 24px 20px;
@@ -327,6 +358,7 @@ select {
     margin: 0 0 12px;
 }
 
+/* Caixa verde de sucesso */
 .sucesso {
     margin: 0 0 12px;
     padding: 10px 14px;
@@ -374,11 +406,13 @@ small {
     margin-top: 2px;
 }
 
+/* Estoque insuficiente para o pedido */
 td.falta {
     color: #b91c1c;
     font-weight: 600;
 }
 
+/* Selos de status: amarelo = aguardando, verde = entregue, vermelho = cancelado */
 .selo {
     display: inline-block;
     padding: 3px 10px;
@@ -407,6 +441,7 @@ td.falta {
     white-space: nowrap;
 }
 
+/* Botões com aparência de link; "perigo" fica em vermelho (Cancelar) */
 button.link {
     background: none;
     border: 0;
@@ -429,6 +464,7 @@ button:disabled {
     cursor: not-allowed;
 }
 
+/* Linha de atendimento com fundo cinza claro */
 tr.atender td {
     background: #f8fafc;
 }

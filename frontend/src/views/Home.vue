@@ -1,25 +1,39 @@
+<!-- ============================================================
+     Tela INICIAL (Home / Painel)
+     Mostra a saudação, os cartões de resumo, as listas de
+     reposição e validade, as últimas movimentações e os atalhos.
+     Os dados vêm da rota GET /api/dashboard.
+     ============================================================ -->
+
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import api from '../api.js';
 import Topo from '../components/Topo.vue';
 
+// Usuário logado e só o primeiro nome dele, para a saudação
 const usuario = JSON.parse(localStorage.getItem('usuario') || '{}');
 const primeiroNome = (usuario.nome || '').split(' ')[0];
 
+// Grupos de perfis, usados para decidir o que cada um vê no painel
 const gestao = ['ADMINISTRADOR', 'ALMOXARIFADO'];
 const todos = ['ADMINISTRADOR', 'ALMOXARIFADO', 'COMPRAS'];
 const ehGestao = gestao.includes(usuario.perfil);
 
-const painel = ref(null);
+const painel = ref(null);      // dados que vêm da API
 const erro = ref('');
 const carregando = ref(true);
 
+// Saudação conforme o horário e data de hoje por extenso
+// (ex.: "terça-feira, 1 de dezembro de 2026")
 const hora = new Date().getHours();
 const saudacao = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
 const hoje = new Date().toLocaleDateString('pt-BR', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
 });
 
+// Monta os cartões de resumo a partir dos dados da API
+// Cada cartão tem: título, valor, link, perfis que podem ver,
+// "tom" (cor: ruim = vermelho, aviso = laranja, ok = verde, neutro = cinza) e um texto de apoio
 const cartoes = computed(() => {
   if (!painel.value) return [];
   const r = painel.value.resumo;
@@ -49,9 +63,11 @@ const cartoes = computed(() => {
       tom: 'neutro', texto: 'cadastrados no sistema'
     },
   ];
+  // Mostra só os cartões permitidos para o perfil do usuário
   return lista.filter((c) => c.perfis.includes(usuario.perfil));
 });
 
+// Botões de acesso rápido, também filtrados pelo perfil
 const atalhos = [
   { para: '/solicitacoes', titulo: 'Solicitações', texto: 'Atender pedidos', perfis: gestao },
   { para: '/movimentacoes/novo', titulo: 'Registrar movimentação', texto: 'Entrada ou saída', perfis: gestao },
@@ -63,14 +79,20 @@ const atalhos = [
   { para: '/solicitar', titulo: 'Solicitar produto', texto: 'Página de pedido', perfis: gestao },
 ].filter((a) => a.perfis.includes(usuario.perfil));
 
+// ---------- Funções de formatação ----------
+
+// Nome do produto com o tamanho entre parênteses, se tiver (ex.: "Luva (M)")
 function nomeProduto(p) {
   return `${p.nome}${p.tamanho ? ` (${p.tamanho})` : ''}`;
 }
 
+// Converte AAAA-MM-DD para DD/MM/AAAA
 function dia(v) {
   return String(v).slice(0, 10).split('-').reverse().join('/');
 }
 
+// Texto da validade: "Vencido há X dias", "Vence hoje" ou "Vence em X dias"
+// (trata singular/plural de "dia")
 function textoValidade(p) {
   const d = Number(p.dias_restantes);
   if (d < 0) return `Vencido há ${Math.abs(d)} dia${Math.abs(d) === 1 ? '' : 's'}`;
@@ -78,10 +100,12 @@ function textoValidade(p) {
   return `Vence em ${d} dia${d === 1 ? '' : 's'}`;
 }
 
+// Data e hora curtas (ex.: 01/12/2026 14:30)
 function dataHora(v) {
   return v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
 }
 
+// Ao abrir a tela, busca todos os dados do painel em uma única chamada
 onMounted(async () => {
   try {
     const { data } = await api.get('/dashboard');
@@ -99,6 +123,7 @@ onMounted(async () => {
     <Topo />
 
     <main class="conteudo">
+      <!-- Saudação, data e perfil -->
       <header class="boas-vindas">
         <div>
           <h1>{{ saudacao }}, {{ primeiroNome }}!</h1>
@@ -107,10 +132,12 @@ onMounted(async () => {
         <span class="perfil">{{ usuario.perfil }}</span>
       </header>
 
+      <!-- Mostra erro, ou "carregando", ou o painel completo -->
       <p v-if="erro" class="erro">{{ erro }}</p>
       <p v-else-if="carregando" class="vazio">Carregando painel...</p>
 
       <template v-else-if="painel">
+        <!-- Cartões de resumo (cada um é um link para a tela correspondente) -->
         <section class="cartoes">
           <router-link v-for="c in cartoes" :key="c.titulo" :to="c.para" :class="['cartao', c.tom]">
             <span class="rotulo">{{ c.titulo }}</span>
@@ -120,6 +147,7 @@ onMounted(async () => {
         </section>
 
         <section class="duas-colunas">
+          <!-- Lista de produtos abaixo do estoque mínimo (atual / mínimo) -->
           <div class="painel">
             <div class="painel-topo">
               <h2>Precisam de reposição</h2>
@@ -137,6 +165,7 @@ onMounted(async () => {
             <p v-else class="tudo-certo">Nenhum produto abaixo do estoque mínimo.</p>
           </div>
 
+          <!-- Lista de EPIs vencidos (vermelho) ou perto de vencer (laranja) -->
           <div class="painel">
             <div class="painel-topo">
               <h2>Validade dos EPIs</h2>
@@ -157,6 +186,7 @@ onMounted(async () => {
           </div>
         </section>
 
+        <!-- Últimas movimentações: só para ADMINISTRADOR e ALMOXARIFADO -->
         <section v-if="ehGestao" class="painel">
           <div class="painel-topo">
             <h2>Últimas movimentações</h2>
@@ -178,6 +208,7 @@ onMounted(async () => {
                 <tr v-for="m in painel.ultimas" :key="m.id_movimentacao">
                   <td>{{ dataHora(m.data) }}</td>
                   <td>{{ nomeProduto({ nome: m.produto, tamanho: m.tamanho }) }}</td>
+                  <!-- Selo verde para entrada, vermelho para saída -->
                   <td>
                     <span :class="['selo', m.operacao === 'ENTRADA' ? 'entrada' : 'saida']">
                       {{ m.operacao === 'ENTRADA' ? 'Entrada' : 'Saída' }}
@@ -193,6 +224,7 @@ onMounted(async () => {
           <p v-else class="tudo-certo">Ainda não há movimentações registradas.</p>
         </section>
 
+        <!-- Botões de acesso rápido -->
         <section>
           <h2 class="titulo-secao">Acesso rápido</h2>
           <div class="atalhos">
@@ -207,7 +239,9 @@ onMounted(async () => {
   </div>
 </template>
 
+<!-- Estilos só desta tela (tema escuro) -->
 <style scoped>
+/* Fundo escuro ocupando a tela inteira */
 .pagina {
   min-height: 100vh;
   background: #0f1b33;
@@ -236,6 +270,7 @@ h1 {
   color: #fff;
 }
 
+/* capitalize deixa o dia da semana com letra maiúscula */
 .data {
   margin: 4px 0 0;
   color: #94a3b8;
@@ -265,6 +300,7 @@ h1 {
 }
 
 /* cartões de resumo */
+/* auto-fill: coloca quantos cartões couberem por linha (mínimo 190px cada) */
 .cartoes {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
@@ -283,6 +319,7 @@ h1 {
   transition: transform .1s, border-color .15s;
 }
 
+/* Cartão "sobe" um pouco ao passar o mouse */
 .cartao:hover {
   transform: translateY(-2px);
   border-color: #f59e0b;
@@ -305,6 +342,7 @@ h1 {
   font-size: .82rem;
 }
 
+/* Cores da borda esquerda conforme o "tom" do cartão */
 .cartao.ruim {
   border-left: 6px solid #ef4444;
 }
@@ -406,6 +444,7 @@ h1 {
   font-size: .8rem;
 }
 
+/* Mensagem verde quando não há nada para mostrar */
 .tudo-certo {
   margin: 0;
   padding: 14px;
@@ -416,6 +455,7 @@ h1 {
   font-size: .92rem;
 }
 
+/* Selos coloridos */
 .selo {
   padding: 4px 10px;
   border-radius: 999px;

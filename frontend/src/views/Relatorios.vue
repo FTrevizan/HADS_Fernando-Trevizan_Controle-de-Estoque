@@ -1,10 +1,30 @@
+<!-- ============================================================
+     Tela de RELATÓRIOS
+     Uma única tela para todos os relatórios: o usuário escolhe
+     o relatório nas "abas", ajusta os filtros, e a tabela é
+     montada automaticamente. Também permite exportar CSV e imprimir.
+     Usa as rotas GET /api/relatorios/<nome-do-relatorio>.
+     ============================================================ -->
+
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue';
 import api from '../api.js';
 import Topo from '../components/Topo.vue';
 
+// Data de hoje no formato AAAA-MM-DD (usada para o mês padrão)
 const hoje = new Date().toLocaleDateString('sv-SE');
 
+// ============================================================
+// CONFIGURAÇÃO DOS RELATÓRIOS
+// Cada relatório tem: título, descrição, quais filtros aparecem
+// e quais colunas a tabela mostra.
+// Nas colunas:
+//   chave  -> nome do campo que vem da API
+//   titulo -> texto do cabeçalho
+//   fmt    -> formatação (data, tipo, situação...) feita na função formatar()
+//   classe -> função que define a cor da célula (ruim = vermelho, aviso = laranja)
+// Para criar um relatório novo na tela, basta acrescentar um item aqui.
+// ============================================================
 const relatorios = {
     estoque: {
         titulo: 'Estoque atual',
@@ -85,6 +105,7 @@ const relatorios = {
             { chave: 'estoque_atual', titulo: 'Estoque' },
         ],
     },
+    // O resumo mensal não tem tabela: é mostrado em cartões
     mensal: {
         titulo: 'Resumo do mês',
         descricao: 'Entradas, saídas, materiais utilizados e EPIs entregues no mês.',
@@ -103,22 +124,27 @@ const relatorios = {
     },
 };
 
+// Relatório escolhido (começa no de estoque)
 const escolhido = ref('estoque');
+// Valores de TODOS os filtros (cada relatório usa só os que precisa)
 const filtros = ref({
     tipo: '', baixo: false, ordem: 'mais', limite: 10, de: '', ate: '',
     funcionario: '', produto: '', dias: 30, mes: hoje.slice(0, 7),
 });
-const linhas = ref([]);
-const resumo = ref(null);
-const funcionarios = ref([]);
-const epis = ref([]);
+const linhas = ref([]);        // linhas da tabela
+const resumo = ref(null);      // dados do resumo mensal (cartões)
+const funcionarios = ref([]);  // opções do filtro de funcionário
+const epis = ref([]);          // opções do filtro de EPI
 const erro = ref('');
 const carregando = ref(false);
-const emitido = ref('');
+const emitido = ref('');       // data/hora em que o relatório foi gerado
 
+// Configuração do relatório escolhido
 const atual = computed(() => relatorios[escolhido.value]);
+// Diz se o relatório atual usa um determinado filtro (controla o que aparece na tela)
 const usa = (nome) => atual.value.filtros.includes(nome);
 
+// Cartões do resumo mensal
 const cartoes = computed(() => {
     if (!resumo.value) return [];
     const r = resumo.value;
@@ -130,6 +156,7 @@ const cartoes = computed(() => {
     ];
 });
 
+// Formata o valor de uma célula conforme o "fmt" da coluna
 function formatar(valor, fmt) {
     if (fmt === 'dataNunca' && !valor) return 'Nunca movimentado';
     if (valor === null || valor === undefined || valor === '') return '—';
@@ -141,6 +168,8 @@ function formatar(valor, fmt) {
     return valor;
 }
 
+// Monta os parâmetros da URL só com os filtros que o relatório atual usa
+// ("periodo" vira os dois campos de e ate)
 function montarParams() {
     const f = filtros.value;
     const p = {};
@@ -157,13 +186,16 @@ function montarParams() {
     return p;
 }
 
+// Busca o relatório escolhido na API
 async function carregar() {
     erro.value = '';
     carregando.value = true;
     const rel = escolhido.value;
     try {
         const { data } = await api.get(`/relatorios/${rel}`, { params: montarParams() });
-        if (rel !== escolhido.value) return; 
+        // Se o usuário trocou de relatório enquanto este carregava, ignora a resposta antiga
+        if (rel !== escolhido.value) return;
+        // O mensal vai para os cartões; os outros vão para a tabela
         if (rel === 'mensal') {
             resumo.value = data;
             linhas.value = [];
@@ -182,6 +214,7 @@ async function carregar() {
     }
 }
 
+// Exporta o relatório na tela para um arquivo CSV (abre no Excel)
 function exportar() {
     let cabecalho;
     let dados;
@@ -193,9 +226,13 @@ function exportar() {
         cabecalho = cols.map((c) => c.titulo);
         dados = linhas.value.map((l) => cols.map((c) => formatar(l[c.chave], c.fmt)));
     }
+    // Coloca cada valor entre aspas (e dobra as aspas internas) para não quebrar o CSV
     const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
+    // Separador ";" é o padrão do Excel em português
     const texto = [cabecalho, ...dados].map((l) => l.map(esc).join(';')).join('\r\n');
 
+    // "\ufeff" (BOM) faz o Excel reconhecer os acentos corretamente.
+    // Cria um arquivo na memória e simula o clique num link de download.
     const blob = new Blob(['\ufeff' + texto], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -205,21 +242,27 @@ function exportar() {
     URL.revokeObjectURL(url);
 }
 
+// Abre a janela de impressão do navegador (o CSS esconde menus e filtros)
 function imprimir() {
     window.print();
 }
 
+// Ao trocar de relatório ou mudar qualquer filtro, recarrega após 250 ms
+// (deep: true observa também os campos dentro do objeto "filtros")
 let espera;
 watch([escolhido, filtros], () => {
     clearTimeout(espera);
     espera = setTimeout(carregar, 250);
 }, { deep: true });
 
+// Ao trocar de relatório, limpa a tela na hora (para não mostrar dados do anterior)
 watch(escolhido, () => {
     linhas.value = [];
     resumo.value = null;
 });
 
+// Ao abrir a tela: carrega as opções dos filtros (EPIs e funcionários) e o primeiro relatório
+// Cada busca tem seu próprio try, para uma falha não impedir a outra
 onMounted(async () => {
     try {
         const { data } = await api.get('/produtos', { params: { tipo: 'EPI' } });
@@ -228,7 +271,7 @@ onMounted(async () => {
         epis.value = [];
     }
     try {
-        
+
         const { data } = await api.get('/funcionarios');
         funcionarios.value = data;
     } catch {
@@ -239,6 +282,7 @@ onMounted(async () => {
 </script>
 
 <template>
+    <!-- Tudo que tem a classe "no-print" some na impressão -->
     <div class="no-print">
         <Topo />
     </div>
@@ -247,6 +291,7 @@ onMounted(async () => {
         <div class="titulo no-print">
             <h2>Relatórios</h2>
             <div class="botoes">
+                <!-- Exportar fica desativado se não houver dados -->
                 <button class="secundario" :disabled="carregando || (!linhas.length && !resumo)" @click="exportar">
                     Exportar CSV
                 </button>
@@ -254,6 +299,7 @@ onMounted(async () => {
             </div>
         </div>
 
+        <!-- Abas: um botão para cada relatório da configuração -->
         <div class="abas no-print">
             <button v-for="(r, chave) in relatorios" :key="chave" :class="['aba', { ativa: escolhido === chave }]"
                 @click="escolhido = chave">
@@ -261,6 +307,7 @@ onMounted(async () => {
             </button>
         </div>
 
+        <!-- Filtros: cada um só aparece se o relatório atual usar (função usa) -->
         <div class="filtros no-print">
             <label v-if="usa('tipo')">Tipo
                 <select v-model="filtros.tipo">
@@ -319,6 +366,7 @@ onMounted(async () => {
 
         <p v-if="erro" class="erro no-print">{{ erro }}</p>
 
+        <!-- Cabeçalho do relatório (aparece também na impressão) -->
         <div class="cabecalho-relatorio">
             <h3>{{ atual.titulo }}</h3>
             <p>{{ atual.descricao }}</p>
@@ -327,6 +375,7 @@ onMounted(async () => {
 
         <p v-if="carregando" class="vazio">Gerando relatório...</p>
 
+        <!-- Resumo mensal: cartões -->
         <div v-else-if="resumo" class="cartoes">
             <div v-for="c in cartoes" :key="c.titulo" class="cartao">
                 <span>{{ c.titulo }}</span>
@@ -334,6 +383,7 @@ onMounted(async () => {
             </div>
         </div>
 
+        <!-- Demais relatórios: tabela montada a partir das colunas da configuração -->
         <div v-else class="tabela-area">
             <table>
                 <thead>
@@ -343,6 +393,7 @@ onMounted(async () => {
                 </thead>
                 <tbody>
                     <tr v-for="(l, i) in linhas" :key="i">
+                        <!-- Cada célula: valor formatado + cor, se a coluna tiver "classe" -->
                         <td v-for="c in atual.colunas" :key="c.chave" :class="c.classe ? c.classe(l) : ''">
                             {{ formatar(l[c.chave], c.fmt) }}
                         </td>
@@ -357,6 +408,7 @@ onMounted(async () => {
     </main>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
 .conteudo {
     padding: 24px 20px;
@@ -412,6 +464,7 @@ button {
     cursor: not-allowed;
 }
 
+/* Abas em formato de "pílula"; a ativa fica escura com texto laranja */
 .abas {
     display: flex;
     gap: 8px;
@@ -532,6 +585,7 @@ tr+tr td {
     border-top: 1px solid #e5e7eb;
 }
 
+/* Cores das células: vermelho = ruim, laranja = aviso */
 td.ruim {
     color: #b91c1c;
     font-weight: 600;
@@ -548,6 +602,7 @@ td.aviso {
     padding: 24px;
 }
 
+/* Cartões do resumo mensal */
 .cartoes {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -575,6 +630,8 @@ td.aviso {
     color: #0f1b33;
 }
 
+/* Regras só para impressão: esconde menu, abas, filtros e botões,
+   e tira sombras para o papel sair limpo */
 @media print {
     .no-print {
         display: none !important;

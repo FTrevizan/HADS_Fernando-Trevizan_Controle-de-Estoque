@@ -3,12 +3,19 @@ import { pool } from '../db.js';
 import { autenticar, exigirPerfil } from '../middleware/auth.js';
 
 const router = Router();
+
+// Todas as rotas de relatório exigem login e um desses perfis
 router.use(autenticar, exigirPerfil('ADMINISTRADOR', 'ALMOXARIFADO', 'COMPRAS'));
 
+// Regex para validar data no formato AAAA-MM-DD
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 
+// Erro de parâmetro inválido enviado pelo usuário (vira resposta 400)
 class ErroParametro extends Error { }
 
+// Monta as condições de período (de / ate) usadas em vários relatórios.
+// Adiciona os valores no array "val" e devolve as condições prontas.
+// "alias" é o apelido da tabela de movimentação na consulta (padrão "m")
 function periodo(query, val, alias = 'm') {
     const cond = [];
     if (query.de) {
@@ -19,11 +26,14 @@ function periodo(query, val, alias = 'm') {
     if (query.ate) {
         if (!DATA.test(query.ate)) throw new ErroParametro('Data final inválida.');
         val.push(query.ate);
+        // "+ 1" inclui o dia final inteiro
         cond.push(`${alias}.data_conclusao < ($${val.length}::date + 1)`);
     }
     return cond;
 }
 
+// "Embrulha" cada rota com o tratamento de erro padrão,
+// para não repetir try/catch em todos os relatórios
 const rota = (fn) => async (req, res) => {
     try {
         await fn(req, res);
@@ -34,6 +44,8 @@ const rota = (fn) => async (req, res) => {
     }
 };
 
+// GET /estoque -> posição atual do estoque dos produtos ativos
+// Filtros: tipo (MATERIAL/EPI) e baixo (só abaixo do mínimo)
 router.get('/estoque', rota(async (req, res) => {
     const { tipo, baixo } = req.query;
     const cond = ['p.ativo'];
@@ -58,10 +70,14 @@ router.get('/estoque', rota(async (req, res) => {
     res.json(rows);
 }));
 
+// GET /consumo -> ranking dos produtos mais (ou menos) consumidos no período
+// Filtros: de, ate, tipo, ordem ("menos" = menos consumidos) e limite (1 a 100, padrão 10)
 router.get('/consumo', rota(async (req, res) => {
     const { tipo, ordem } = req.query;
     const val = [];
     const noPeriodo = periodo(req.query, val);
+    // O filtro de período vai no JOIN (e não no WHERE) para que produtos
+    // sem saída no período também apareçam, com total 0
     const joinExtra = noPeriodo.length ? `AND ${noPeriodo.join(' AND ')}` : '';
 
     const where = ['p.ativo'];
@@ -70,12 +86,13 @@ router.get('/consumo', rota(async (req, res) => {
         where.push(`p.tipo = $${val.length}`);
     }
 
+    // Limita a quantidade de linhas entre 1 e 100
     const limite = Math.min(Math.max(Number(req.query.limite) || 10, 1), 100);
     val.push(limite);
 
     const direcao = ordem === 'menos' ? 'ASC' : 'DESC';
 
-    
+
     const { rows } = await pool.query(
         `SELECT p.id_produto, p.codigo, p.nome, p.tipo, p.tamanho, p.unidade_medida,
             COALESCE(SUM(m.quantidade), 0)::int AS total_saidas,
@@ -93,6 +110,8 @@ router.get('/consumo', rota(async (req, res) => {
     res.json(rows);
 }));
 
+// GET /sem-movimentacao -> produtos parados (sem nenhuma movimentação no período)
+// Também mostra a data da última movimentação que o produto teve
 router.get('/sem-movimentacao', rota(async (req, res) => {
     const { tipo } = req.query;
     const val = [];
@@ -105,6 +124,7 @@ router.get('/sem-movimentacao', rota(async (req, res) => {
         where.push(`p.tipo = $${val.length}`);
     }
 
+    // NOT EXISTS = traz só os produtos que NÃO têm movimentação no período
     const { rows } = await pool.query(
         `SELECT p.id_produto, p.codigo, p.nome, p.tipo, p.tamanho, p.estoque_atual,
             (SELECT MAX(x.data_conclusao) FROM movimentacao x
@@ -122,8 +142,11 @@ router.get('/sem-movimentacao', rota(async (req, res) => {
 }));
 
 
+// GET /epis-por-funcionario -> total de cada EPI que cada funcionário recebeu
+// Filtros: de, ate, funcionario e produto
 router.get('/epis-por-funcionario', rota(async (req, res) => {
     const val = [];
+    // Condições fixas + as do período ("..." espalha o array dentro deste)
     const cond = ["m.operacao = 'SAIDA'", "m.status = 'CONCLUIDA'", "p.tipo = 'EPI'", ...periodo(req.query, val)];
 
     if (req.query.funcionario) {
@@ -135,6 +158,7 @@ router.get('/epis-por-funcionario', rota(async (req, res) => {
         cond.push(`p.id_produto = $${val.length}`);
     }
 
+    // Agrupa por funcionário + produto: soma as quantidades e pega a última entrega
     const { rows } = await pool.query(
         `SELECT f.id_funcionario, f.nome AS funcionario, f.setor,
             p.id_produto, p.codigo, p.nome AS produto, p.tamanho,
@@ -152,6 +176,8 @@ router.get('/epis-por-funcionario', rota(async (req, res) => {
 }));
 
 
+// GET /tamanhos -> quantidade de EPIs entregues por tamanho (P, M, G, 40...)
+// Ajuda a saber quais tamanhos comprar mais
 router.get('/tamanhos', rota(async (req, res) => {
     const val = [];
     const cond = ["m.operacao = 'SAIDA'", "m.status = 'CONCLUIDA'", "p.tipo = 'EPI'",
@@ -170,9 +196,12 @@ router.get('/tamanhos', rota(async (req, res) => {
 }));
 
 
+// GET /validade -> EPIs vencidos ou que vencem nos próximos X dias
+// "dias" padrão 30, limitado entre 1 e 365
 router.get('/validade', rota(async (req, res) => {
     const dias = Math.min(Math.max(Number(req.query.dias) || 30, 1), 365);
 
+    // CASE classifica cada item como VENCIDO ou PROXIMO (de vencer)
     const { rows } = await pool.query(
         `SELECT p.id_produto, p.codigo, p.nome, p.tamanho, p.validade, p.estoque_atual,
             (p.validade - CURRENT_DATE) AS dias_restantes,
@@ -187,11 +216,16 @@ router.get('/validade', rota(async (req, res) => {
 }));
 
 
+// GET /mensal -> resumo de um mês: entradas, saídas, materiais usados e EPIs entregues
+// "mes" no formato AAAA-MM; se não vier, usa o mês atual
 router.get('/mensal', rota(async (req, res) => {
+    // 'sv-SE' gera a data no formato AAAA-MM-DD; o slice pega só AAAA-MM
     const agora = new Date().toLocaleDateString('sv-SE').slice(0, 7);
     const mes = req.query.mes || agora;
     if (!/^\d{4}-\d{2}$/.test(mes)) throw new ErroParametro('Mês inválido. Use AAAA-MM.');
 
+    // Uma única consulta; cada FILTER soma só o tipo de movimentação correspondente
+    // Período: do dia 1 do mês até antes do dia 1 do mês seguinte
     const { rows } = await pool.query(
         `SELECT
         COALESCE(SUM(m.quantidade) FILTER (WHERE m.operacao = 'ENTRADA'), 0)::int AS entradas,
@@ -209,6 +243,8 @@ router.get('/mensal', rota(async (req, res) => {
 }));
 
 
+// GET /por-setor -> consumo (saídas) agrupado por setor
+// Usa o setor gravado na data da retirada, não o setor atual do funcionário
 router.get('/por-setor', rota(async (req, res) => {
     const val = [];
     const cond = ["m.operacao = 'SAIDA'", "m.status = 'CONCLUIDA'", ...periodo(req.query, val)];

@@ -1,10 +1,17 @@
+<!-- ============================================================
+     Tela HISTÓRICO DE MOVIMENTAÇÕES
+     Lista as entradas e saídas, com filtros de tipo, produto e
+     período (feitos na API) e uma busca por texto (feita na tela).
+     ============================================================ -->
+
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue';
 import api from '../api.js';
 import Topo from '../components/Topo.vue';
 
-const movimentacoes = ref([]);
-const produtos = ref([]);
+const movimentacoes = ref([]);   // dados que vieram da API
+const produtos = ref([]);        // opções do filtro de produto
+// Valores dos filtros
 const busca = ref('');
 const operacao = ref('');
 const produto = ref('');
@@ -13,6 +20,8 @@ const ate = ref('');
 const erro = ref('');
 const carregando = ref(false);
 
+// Busca as movimentações na API, enviando só os filtros preenchidos
+// (a busca por texto NÃO vai para a API; ela é feita na tela, logo abaixo)
 async function carregar() {
     erro.value = '';
     carregando.value = true;
@@ -32,28 +41,36 @@ async function carregar() {
     }
 }
 
+// Lista exibida na tabela: filtra pelo texto digitado na busca,
+// procurando no nome do produto, código, quem retirou e quem registrou
+// (sem diferenciar maiúsculas/minúsculas)
 const lista = computed(() => {
     const termo = busca.value.trim().toLowerCase();
     if (!termo) return movimentacoes.value;
     return movimentacoes.value.filter((m) =>
         [m.produto, m.codigo, m.retirou, m.responsavel]
-            .filter(Boolean)
+            .filter(Boolean)   // ignora campos vazios
             .some((texto) => texto.toLowerCase().includes(termo))
     );
 });
 
+// Monta "código - nome (tamanho)"
 function nomeProduto(m) {
     return `${m.codigo} - ${m.produto}${m.tamanho ? ` (${m.tamanho})` : ''}`;
 }
 
+// Formata data/hora no padrão brasileiro; se a data for inválida, mostra como veio
 function dataFormatada(data) {
     if (!data) return '—';
     const valor = new Date(data);
     return Number.isNaN(valor.getTime()) ? data : valor.toLocaleString('pt-BR');
 }
 
+// Se mudar algum filtro da API, recarrega
+// (a busca por texto não precisa, porque o computed "lista" já reage sozinho)
 watch([operacao, produto, de, ate], carregar);
 
+// Ao abrir a tela: carrega os produtos do filtro e depois as movimentações
 onMounted(async () => {
     try {
         const { data } = await api.get('/produtos');
@@ -74,6 +91,7 @@ onMounted(async () => {
             <router-link to="/movimentacoes/novo" class="botao">+ Nova movimentação</router-link>
         </div>
 
+        <!-- Filtros -->
         <div class="filtros">
             <input v-model="busca" placeholder="Buscar produto, código ou funcionário" />
 
@@ -111,9 +129,11 @@ onMounted(async () => {
                 </thead>
 
                 <tbody>
+                    <!-- Usa "lista" (já filtrada pela busca), e não "movimentacoes" -->
                     <tr v-for="m in lista" :key="m.id_movimentacao">
                         <td>{{ dataFormatada(m.data) }}</td>
                         <td>{{ nomeProduto(m) }}</td>
+                        <!-- Selo verde para entrada, vermelho para saída -->
                         <td>
                             <span :class="['selo', m.operacao === 'ENTRADA' ? 'entrada' : 'saida']">
                                 {{ m.operacao === 'ENTRADA' ? 'Entrada' : 'Saída' }}
@@ -137,6 +157,7 @@ onMounted(async () => {
     </main>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
 .conteudo {
     padding: 24px 20px;
@@ -174,6 +195,7 @@ select {
     background: #fff;
 }
 
+/* Campo de busca ocupa o espaço que sobrar */
 .filtros>input:first-child {
     flex: 1;
     min-width: 220px;
@@ -221,6 +243,7 @@ tr+tr td {
     border-top: 1px solid #e5e7eb;
 }
 
+/* Selos de tipo: verde = entrada, vermelho = saída */
 .selo {
     display: inline-block;
     padding: 3px 10px;

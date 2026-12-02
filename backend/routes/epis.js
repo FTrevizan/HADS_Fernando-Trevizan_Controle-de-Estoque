@@ -3,16 +3,25 @@ import { pool } from '../db.js';
 import { autenticar, exigirPerfil } from '../middleware/auth.js';
 
 const router = Router();
+
+// Todas as rotas daqui exigem login e um desses perfis
 router.use(autenticar, exigirPerfil('ADMINISTRADOR', 'ALMOXARIFADO', 'COMPRAS'));
 
+// Regex para validar data no formato AAAA-MM-DD
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 
 
+// GET /entregas -> relatório de EPIs entregues aos funcionários
+// Filtros opcionais pela URL: funcionario, produto, de (data inicial), ate (data final)
 router.get('/entregas', async (req, res) => {
     const { funcionario, produto, de, ate } = req.query;
-    const cond = ["m.operacao = 'SAIDA'", "m.status = 'CONCLUIDA'", "p.tipo = 'EPI'"];
-    const val = [];
 
+    // Condições fixas: só saídas concluídas de produtos do tipo EPI
+    const cond = ["m.operacao = 'SAIDA'", "m.status = 'CONCLUIDA'", "p.tipo = 'EPI'"];
+    const val = []; // valores dos parâmetros ($1, $2...) usados na consulta
+
+    // Monta o WHERE dinamicamente: cada filtro informado adiciona uma condição
+    // O número do parâmetro ($1, $2...) acompanha o tamanho do array "val"
     if (funcionario) {
         val.push(Number(funcionario));
         cond.push(`f.id_funcionario = $${val.length}`);
@@ -29,10 +38,13 @@ router.get('/entregas', async (req, res) => {
     if (ate) {
         if (!DATA.test(ate)) return res.status(400).json({ erro: 'Data final inválida.' });
         val.push(ate);
+        // "+ 1" inclui o dia final inteiro (até 23:59 daquele dia)
         cond.push(`m.data_conclusao < ($${val.length}::date + 1)`);
     }
 
     try {
+        // Busca as entregas com dados do funcionário, do produto e de quem registrou
+        // Limitado a 200 registros, do mais recente para o mais antigo
         const { rows } = await pool.query(
             `SELECT m.id_movimentacao, m.quantidade, m.data_conclusao AS data, m.setor_na_data,
               f.id_funcionario, f.nome AS funcionario, f.matricula,

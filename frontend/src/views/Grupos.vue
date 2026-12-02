@@ -1,3 +1,10 @@
+<!-- ============================================================
+     Tela LISTA DE GRUPOS DE PRODUTOS
+     Mostra os grupos com busca, quantidade de produtos e alerta
+     de estoque baixo. Cada grupo pode ser "aberto" (▶) para ver
+     os produtos dele ali mesmo, sem sair da tela.
+     ============================================================ -->
+
 <script setup>
 import { ref, watch, onMounted } from 'vue';
 import api from '../api.js';
@@ -8,8 +15,12 @@ const busca = ref('');
 const erro = ref('');
 const carregando = ref(false);
 
+// Guarda quais grupos estão abertos e os produtos de cada um
+// Formato: { id_grupo: { carregando, produtos } }
 const abertos = ref({});
 
+// Busca os grupos na API (com o filtro de nome, se tiver)
+// e fecha todos os grupos que estavam abertos
 async function carregar() {
     erro.value = '';
     carregando.value = true;
@@ -25,6 +36,8 @@ async function carregar() {
     }
 }
 
+// Abre ou fecha um grupo (botão ▶ / ▼)
+// Se estava aberto, fecha. Se estava fechado, busca os produtos daquele grupo na API.
 async function alternar(g) {
     if (abertos.value[g.id_grupo]) {
         delete abertos.value[g.id_grupo];
@@ -40,6 +53,8 @@ async function alternar(g) {
     }
 }
 
+// Exclui o grupo (pede confirmação antes)
+// Se o grupo tiver produtos, a API recusa e a mensagem de erro aparece na tela
 async function excluir(grupo) {
     if (!confirm(`Deseja excluir o grupo "${grupo.nome}"?`)) return;
     erro.value = '';
@@ -51,12 +66,14 @@ async function excluir(grupo) {
     }
 }
 
+// Busca com espera (debounce): só consulta 300 ms depois que o usuário para de digitar
 let espera;
 watch(busca, () => {
     clearTimeout(espera);
     espera = setTimeout(carregar, 300);
 });
 
+// Carrega a lista ao abrir a tela
 onMounted(carregar);
 </script>
 
@@ -87,8 +104,10 @@ onMounted(carregar);
                     </tr>
                 </thead>
                 <tbody>
+                    <!-- Para cada grupo: uma linha principal + uma linha de detalhe (quando aberto) -->
                     <template v-for="g in grupos" :key="g.id_grupo">
                         <tr>
+                            <!-- Botão de abrir/fechar; desativado se o grupo não tem produtos -->
                             <td class="seta">
                                 <button class="link" :disabled="g.total_produtos === 0"
                                     :title="g.total_produtos === 0 ? 'Grupo sem produtos' : 'Ver produtos do grupo'"
@@ -99,9 +118,11 @@ onMounted(carregar);
                             <td>{{ g.nome }}</td>
                             <td>{{ g.descricao || '—' }}</td>
                             <td>
+                                <!-- Clicar no número leva para a tela de produtos já filtrada por este grupo -->
                                 <router-link :to="{ name: 'produtos', query: { grupo: g.id_grupo } }" class="link">
                                     {{ g.total_produtos }}
                                 </router-link>
+                                <!-- Selo vermelho se houver produtos abaixo do mínimo -->
                                 <span v-if="g.total_baixo > 0" class="alerta">
                                     {{ g.total_baixo }} com estoque baixo
                                 </span>
@@ -113,6 +134,7 @@ onMounted(carregar);
                         </tr>
 
 
+                        <!-- Linha de detalhe: tabela interna com os produtos do grupo -->
                         <tr v-if="abertos[g.id_grupo]" class="detalhe">
                             <td colspan="5">
                                 <p v-if="abertos[g.id_grupo].carregando" class="vazio">Carregando...</p>
@@ -131,10 +153,11 @@ onMounted(carregar);
                                             <td>{{ p.codigo }}</td>
                                             <td>{{ p.nome }}</td>
                                             <td>{{ p.tamanho || '—' }}</td>
+                                            <!-- Estoque em vermelho (com o mínimo) se estiver baixo -->
                                             <td :class="{ baixo: p.estoque_baixo && p.ativo }">
                                                 {{ p.estoque_atual }} {{ p.unidade_medida }}
                                                 <small v-if="p.estoque_baixo && p.ativo"> (mín. {{ p.estoque_min
-                                                }})</small>
+                                                    }})</small>
                                             </td>
                                             <td>{{ p.ativo ? 'Ativo' : 'Inativo' }}</td>
                                         </tr>
@@ -153,6 +176,7 @@ onMounted(carregar);
     </main>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
 .conteudo {
     padding: 24px 20px;
@@ -221,6 +245,7 @@ tr+tr td {
     border-top: 1px solid #e5e7eb;
 }
 
+/* Coluna estreita da setinha */
 .seta {
     width: 40px;
     padding-right: 0;
@@ -231,6 +256,7 @@ tr+tr td {
     white-space: nowrap;
 }
 
+/* Botões e links com aparência de link azul */
 a.link,
 button.link {
     background: none;
@@ -247,12 +273,14 @@ button.link:hover {
     text-decoration: underline;
 }
 
+/* Seta cinza quando o grupo não tem produtos */
 button.link:disabled {
     color: #cbd5e1;
     cursor: default;
     text-decoration: none;
 }
 
+/* Selo vermelho de estoque baixo */
 .alerta {
     margin-left: 8px;
     color: #b91c1c;
@@ -263,6 +291,7 @@ button.link:disabled {
     border-radius: 999px;
 }
 
+/* Linha de detalhe com fundo cinza e recuo à esquerda */
 .detalhe>td {
     background: #f8fafc;
     padding: 8px 14px 14px 54px;

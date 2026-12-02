@@ -4,8 +4,11 @@ import { autenticar, exigirPerfil } from '../middleware/auth.js';
 
 const router = Router();
 
+// Todas as rotas daqui exigem login e perfil ADMINISTRADOR ou ALMOXARIFADO
 router.use(autenticar, exigirPerfil('ADMINISTRADOR', 'ALMOXARIFADO'));
 
+// GET / -> lista os grupos de produtos (filtro opcional por nome)
+// Também conta quantos produtos cada grupo tem e quantos estão com estoque baixo
 router.get('/', async (req, res) => {
   const { busca } = req.query;
   const valores = [];
@@ -17,6 +20,8 @@ router.get('/', async (req, res) => {
   }
 
   try {
+    // LEFT JOIN para que grupos sem nenhum produto também apareçam (com total 0)
+    // FILTER faz o COUNT contar só os produtos ativos abaixo do estoque mínimo
     const { rows } = await pool.query(
       `SELECT g.id_grupo, g.nome, g.descricao,
               COUNT(p.id_produto)::int AS total_produtos,
@@ -37,6 +42,7 @@ router.get('/', async (req, res) => {
   }
 });
 
+// GET /:id -> busca um grupo específico
 router.get('/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ erro: 'Id inválido.' });
@@ -54,6 +60,7 @@ router.get('/:id', async (req, res) => {
   }
 });
 
+// POST / -> cadastra um novo grupo (nome obrigatório, descrição opcional)
 router.post('/', async (req, res) => {
   const { nome, descricao } = req.body || {};
 
@@ -62,6 +69,7 @@ router.post('/', async (req, res) => {
   }
 
   try {
+    // "descricao?.trim()" evita erro se a descrição não for enviada; vazia vira null
     const { rows } = await pool.query(
       `INSERT INTO grupo_produto (nome, descricao)
        VALUES ($1, $2)
@@ -70,6 +78,7 @@ router.post('/', async (req, res) => {
     );
     res.status(201).json(rows[0]);
   } catch (erro) {
+    // 23505 = nome de grupo duplicado
     if (erro.code === '23505') {
       return res.status(409).json({ erro: 'Já existe um grupo com este nome.' });
     }
@@ -78,6 +87,7 @@ router.post('/', async (req, res) => {
   }
 });
 
+// PUT /:id -> altera nome e descrição de um grupo
 router.put('/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ erro: 'Id inválido.' });
@@ -106,11 +116,13 @@ router.put('/:id', async (req, res) => {
   }
 });
 
+// DELETE /:id -> exclui um grupo
 router.delete('/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ erro: 'Id inválido.' });
 
   try {
+    // rowCount = quantas linhas foram apagadas (0 = grupo não existia)
     const { rowCount } = await pool.query(
       'DELETE FROM grupo_produto WHERE id_grupo = $1',
       [id]
@@ -118,6 +130,7 @@ router.delete('/:id', async (req, res) => {
     if (rowCount === 0) return res.status(404).json({ erro: 'Grupo não encontrado.' });
     res.json({ ok: true });
   } catch (erro) {
+    // 23503 = chave estrangeira: o banco impede apagar grupo que ainda tem produtos ligados
     if (erro.code === '23503') {
       return res.status(409).json({ erro: 'Este grupo possui produtos e não pode ser excluído.' });
     }

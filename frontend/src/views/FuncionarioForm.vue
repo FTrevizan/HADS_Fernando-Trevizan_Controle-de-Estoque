@@ -1,22 +1,32 @@
+<!-- ============================================================
+     Tela de CADASTRO / EDIÇÃO DE FUNCIONÁRIO
+     A mesma tela serve para os dois casos:
+       /funcionarios/novo     -> cadastro (sem id na URL)
+       /funcionarios/:id      -> edição (com id na URL)
+     ============================================================ -->
+
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../api.js';
 import Topo from '../components/Topo.vue';
-import { SETORES } from '../setores.js';
+import { SETORES } from '../setores.js';   // Lista fixa de setores usada no select
 
 const route = useRoute();
 const router = useRouter();
+
+// Usuário logado: só o ADMINISTRADOR vê e altera os campos de acesso (login/senha/perfil)
 const usuario = JSON.parse(localStorage.getItem('usuario') || '{}');
 const ehAdmin = usuario.perfil === 'ADMINISTRADOR';
 
 const id = route.params.id; // sem id = cadastro novo
 const editando = computed(() => !!id);
 
-const matriculaControle = ref('');
+// Dados do formulário
+const matriculaControle = ref('');   // gerada pelo sistema, só aparece na edição
 const form = ref({ nome: '', setor: '', matricula_rh: '', login: '', senha: '', perfil: '' });
-const temAcesso = ref(false);
-const jaTinhaAcesso = ref(false);
+const temAcesso = ref(false);        // checkbox "Dar acesso ao sistema"
+const jaTinhaAcesso = ref(false);    // se o funcionário já tinha login antes de editar
 const erro = ref('');
 const salvando = ref(false);
 
@@ -26,6 +36,7 @@ const opcoesSetor = computed(() => {
     return atual && !SETORES.includes(atual) ? [atual, ...SETORES] : SETORES;
 });
 
+// Na edição, busca os dados do funcionário na API e preenche o formulário
 onMounted(async () => {
     if (!editando.value) return;
     try {
@@ -36,7 +47,7 @@ onMounted(async () => {
             setor: data.setor,
             matricula_rh: data.matricula_rh || '',
             login: data.login || '',
-            senha: '',
+            senha: '',               // a senha nunca volta da API; fica em branco
             perfil: data.perfil || '',
         };
         temAcesso.value = !!data.login;
@@ -46,6 +57,7 @@ onMounted(async () => {
     }
 });
 
+// Envia o formulário: PUT na edição, POST no cadastro
 async function salvar() {
     erro.value = '';
     salvando.value = true;
@@ -61,6 +73,7 @@ async function salvar() {
     if (ehAdmin && temAcesso.value) {
         corpo.login = form.value.login;
         corpo.perfil = form.value.perfil;
+        // senha só é enviada se foi digitada (em branco = mantém a atual)
         if (form.value.senha) corpo.senha = form.value.senha;
     }
 
@@ -85,8 +98,10 @@ async function salvar() {
     <Topo />
 
     <main class="conteudo">
+        <!-- Título muda conforme o modo -->
         <h2>{{ editando ? 'Editar funcionário' : 'Novo funcionário' }}</h2>
 
+        <!-- @submit.prevent evita recarregar a página e chama salvar() -->
         <form class="cartao" @submit.prevent="salvar">
             <!-- edição: controle bloqueada e RH editável -->
             <div v-if="editando" class="linha">
@@ -119,7 +134,9 @@ async function salvar() {
                 </select>
             </label>
 
+            <!-- Bloco de acesso ao sistema: só aparece para o administrador -->
             <template v-if="ehAdmin">
+                <!-- Checkbox só aparece se o funcionário ainda não tem login -->
                 <label v-if="!jaTinhaAcesso" class="check">
                     <input type="checkbox" v-model="temAcesso" />
                     Dar acesso ao sistema (login)
@@ -130,6 +147,7 @@ async function salvar() {
                         <input v-model.trim="form.login" autocomplete="off" />
                     </label>
 
+                    <!-- autocomplete="new-password" evita o navegador preencher a senha salva -->
                     <label>Senha
                         <input v-model="form.senha" type="password" autocomplete="new-password"
                             :placeholder="jaTinhaAcesso ? 'Deixe em branco para manter a atual' : 'Mínimo 6 caracteres'" />
@@ -152,12 +170,14 @@ async function salvar() {
                 <button type="button" class="secundario" @click="router.push({ name: 'funcionarios' })">
                     Cancelar
                 </button>
+                <!-- Botão desativado enquanto salva, para evitar clique duplo -->
                 <button :disabled="salvando">{{ salvando ? 'Salvando...' : 'Salvar' }}</button>
             </div>
         </form>
     </main>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
 .conteudo {
     padding: 24px 20px;
@@ -169,6 +189,7 @@ h2 {
     margin: 0 0 16px;
 }
 
+/* Caixa branca do formulário */
 .cartao {
     background: #fff;
     padding: 24px;
@@ -179,6 +200,7 @@ h2 {
     gap: 14px;
 }
 
+/* Duas colunas lado a lado (matrícula de controle e do RH) */
 .linha {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -211,6 +233,7 @@ select {
     width: 100%;
 }
 
+/* Campo bloqueado (matrícula de controle) */
 input:disabled {
     background: #f1f5f9;
     color: #475569;
@@ -229,6 +252,7 @@ select:focus {
     border-color: transparent;
 }
 
+/* Caixa azul de aviso */
 .info {
     margin: 0;
     padding: 10px 12px;
@@ -272,6 +296,7 @@ button:disabled {
     font-size: .9rem;
 }
 
+/* Em telas pequenas (celular), as duas colunas viram uma só */
 @media (max-width: 480px) {
     .linha {
         grid-template-columns: 1fr;

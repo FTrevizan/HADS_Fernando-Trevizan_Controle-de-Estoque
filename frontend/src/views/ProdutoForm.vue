@@ -1,3 +1,10 @@
+<!-- ============================================================
+     Tela de CADASTRO / EDIÇÃO DE PRODUTO
+     A mesma tela serve para os dois casos:
+       /produtos/novo  -> cadastro (sem id na URL)
+       /produtos/:id   -> edição (com id na URL)
+     ============================================================ -->
+
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -7,11 +14,13 @@ import Topo from '../components/Topo.vue';
 const route = useRoute();
 const router = useRouter();
 
-const id = route.params.id; 
+// Se a URL tiver id, a tela está em modo edição
+const id = route.params.id;
 const editando = computed(() => !!id);
 
-const grupos = ref([]);
-const estoqueAtual = ref(0);
+const grupos = ref([]);          // opções do select de grupo
+const estoqueAtual = ref(0);     // só para exibir na edição (não é editável)
+// Dados do formulário (novo produto começa como MATERIAL e mínimo 0)
 const form = ref({
     codigo: '', nome: '', descricao: '', id_grupo: '', tipo: 'MATERIAL',
     unidade_medida: '', estoque_min: 0, tamanho: '', validade: '',
@@ -19,6 +28,7 @@ const form = ref({
 const erro = ref('');
 const salvando = ref(false);
 
+// Ao abrir a tela: carrega os grupos e, se for edição, os dados do produto
 onMounted(async () => {
     try {
         const { data: lista } = await api.get('/grupos');
@@ -44,6 +54,8 @@ onMounted(async () => {
     }
 });
 
+// Envia o formulário: PUT na edição, POST no cadastro
+// (as validações ficam na API, na função lerProduto)
 async function salvar() {
     erro.value = '';
     salvando.value = true;
@@ -95,6 +107,7 @@ async function salvar() {
                 </select>
             </label>
 
+            <!-- datalist: mostra sugestões de unidade, mas permite digitar outra -->
             <label>Unidade de medida
                 <input v-model.trim="form.unidade_medida" list="unidades" required />
                 <datalist id="unidades">
@@ -112,7 +125,8 @@ async function salvar() {
                 <input v-model.number="form.estoque_min" type="number" min="0" required />
             </label>
 
-           
+
+            <!-- Tamanho e validade só aparecem quando o tipo for EPI -->
             <template v-if="form.tipo === 'EPI'">
                 <label>Tamanho
                     <input v-model.trim="form.tamanho" placeholder="Ex.: P, M, G, 42" />
@@ -123,6 +137,7 @@ async function salvar() {
                 </label>
             </template>
 
+            <!-- Na edição, mostra o estoque atual só para consulta (não pode ser alterado aqui) -->
             <p v-if="editando" class="info">
                 Estoque atual: <strong>{{ estoqueAtual }}</strong>. Ele só muda por entradas e saídas.
             </p>
@@ -131,12 +146,14 @@ async function salvar() {
 
             <div class="botoes">
                 <button type="button" class="secundario" @click="router.push({ name: 'produtos' })">Cancelar</button>
+                <!-- Desativado enquanto salva, para evitar clique duplo -->
                 <button :disabled="salvando">{{ salvando ? 'Salvando...' : 'Salvar' }}</button>
             </div>
         </form>
     </main>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
 .conteudo {
     padding: 24px 20px;
@@ -148,6 +165,7 @@ h2 {
     margin: 0 0 16px;
 }
 
+/* Caixa branca do formulário */
 .cartao {
     background: #fff;
     padding: 24px;
@@ -184,6 +202,7 @@ textarea:focus {
     border-color: transparent;
 }
 
+/* Caixa cinza com o estoque atual */
 .info {
     margin: 0;
     color: #475569;

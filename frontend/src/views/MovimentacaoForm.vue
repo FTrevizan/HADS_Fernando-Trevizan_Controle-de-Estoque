@@ -1,3 +1,9 @@
+<!-- ============================================================
+     Tela NOVA MOVIMENTAÇÃO
+     Registra entrada (soma no estoque) ou saída (subtrai do
+     estoque) de um produto. Na saída, também pede quem retirou.
+     ============================================================ -->
+
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
@@ -8,26 +14,34 @@ const router = useRouter();
 
 const produtos = ref([]);
 const funcionarios = ref([]);
+// Dados do formulário (começa como ENTRADA e quantidade 1)
 const form = ref({ operacao: 'ENTRADA', id_produto: '', id_func_retirada: '', quantidade: 1 });
 const erro = ref('');
 const sucesso = ref('');
 const salvando = ref(false);
 
+// true quando o tipo escolhido for SAÍDA (controla campos extras na tela)
 const ehSaida = computed(() => form.value.operacao === 'SAIDA');
+
+// Produto escolhido no select (para mostrar o estoque atual dele)
 const produtoSelecionado = computed(() =>
     produtos.value.find((p) => p.id_produto === form.value.id_produto)
 );
 
+// Verifica se o produto escolhido está vencido
+// ('sv-SE' gera a data de hoje como AAAA-MM-DD, permitindo comparar como texto)
 const vencido = computed(() => {
     const v = produtoSelecionado.value?.validade;
     return !!v && v < new Date().toLocaleDateString('sv-SE');
 });
 
+// Busca só os produtos ativos
 async function carregarProdutos() {
     const { data } = await api.get('/produtos', { params: { ativo: 'true' } });
     produtos.value = data;
 }
 
+// Ao abrir a tela: carrega produtos e funcionários ativos para os selects
 onMounted(async () => {
     try {
         await carregarProdutos();
@@ -38,22 +52,27 @@ onMounted(async () => {
     }
 });
 
+// Envia a movimentação para a API
 async function salvar() {
     erro.value = '';
     sucesso.value = '';
     salvando.value = true;
 
+    // Monta o corpo; o funcionário só vai junto quando for saída
     const corpo = { id_produto: form.value.id_produto, quantidade: form.value.quantidade };
     if (ehSaida.value) corpo.id_func_retirada = form.value.id_func_retirada;
 
     try {
+        // Escolhe a rota conforme o tipo
         const rota = ehSaida.value ? '/movimentacoes/saida' : '/movimentacoes/entrada';
         const { data } = await api.post(rota, corpo);
 
+        // Mostra a mensagem de sucesso com o novo estoque e limpa alguns campos
+        // (mantém produto e tipo, para facilitar vários registros seguidos)
         sucesso.value = `${ehSaida.value ? 'Saída' : 'Entrada'} registrada. Estoque atual: ${data.estoque_atual}.`;
         form.value.quantidade = 1;
         form.value.id_func_retirada = '';
-        await carregarProdutos(); 
+        await carregarProdutos(); // recarrega para atualizar o estoque exibido
     } catch (e) {
         erro.value = e.response?.data?.erro || 'Não foi possível registrar a movimentação.';
     } finally {
@@ -85,13 +104,16 @@ async function salvar() {
                 </select>
             </label>
 
+            <!-- Mostra o estoque atual do produto escolhido -->
             <p v-if="produtoSelecionado" class="info">
                 Estoque atual: <strong>{{ produtoSelecionado.estoque_atual }} {{ produtoSelecionado.unidade_medida
-                    }}</strong>
+                }}</strong>
             </p>
+            <!-- Aviso de produto vencido (só importa na saída) -->
             <p v-if="ehSaida && vencido" class="erro">Este produto está com a validade vencida e não pode ser entregue.
             </p>
 
+            <!-- Campo de funcionário: só aparece na saída -->
             <label v-if="ehSaida">Quem está retirando
                 <select v-model="form.id_func_retirada" required>
                     <option value="" disabled>Selecione</option>
@@ -112,6 +134,7 @@ async function salvar() {
                 <button type="button" class="secundario" @click="router.push({ name: 'movimentacoes' })">
                     Ver histórico
                 </button>
+                <!-- Bloqueia o botão enquanto salva ou se for saída de produto vencido -->
                 <button :disabled="salvando || (ehSaida && vencido)">
                     {{ salvando ? 'Salvando...' : 'Registrar' }}
                 </button>
@@ -120,6 +143,7 @@ async function salvar() {
     </main>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
 .conteudo {
     padding: 24px 20px;
@@ -131,6 +155,7 @@ h2 {
     margin: 0 0 16px;
 }
 
+/* Caixa branca do formulário */
 .cartao {
     background: #fff;
     padding: 24px;
@@ -165,6 +190,7 @@ select:focus {
     border-color: transparent;
 }
 
+/* Caixa cinza com o estoque atual */
 .info {
     margin: 0;
     color: #475569;
@@ -174,6 +200,7 @@ select:focus {
     border-radius: 8px;
 }
 
+/* Caixa verde de sucesso */
 .sucesso {
     margin: 0;
     color: #166534;

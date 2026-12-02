@@ -4,24 +4,36 @@ import { autenticar, exigirPerfil } from '../middleware/auth.js';
 
 const router = Router();
 
+// Erro de regra de negócio (ex.: estoque insuficiente), com o status HTTP já definido
 class ErroNegocio extends Error {
     constructor(status, mensagem) {
         super(mensagem);
         this.status = status;
     }
 }
+
+// ============================================================
+// ROTAS PÚBLICAS (sem login)
+// Usadas pelo funcionário para fazer pedidos de material
+// informando só a matrícula. Ficam ANTES do router.use(autenticar),
+// por isso não exigem token.
+// ============================================================
+
+// GET /publico/funcionarios -> lista funcionários ativos (para escolher no formulário)
 router.get('/publico/funcionarios', async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT matricula, nome, setor FROM funcionario WHERE ativo ORDER BY setor, nome`
-    );
-    res.json(rows);
-  } catch (erro) {
-    console.error(erro);
-    res.status(500).json({ erro: 'Erro ao carregar os funcionários.' });
-  }
+    try {
+        const { rows } = await pool.query(
+            `SELECT matricula, nome, setor FROM funcionario WHERE ativo ORDER BY setor, nome`
+        );
+        res.json(rows);
+    } catch (erro) {
+        console.error(erro);
+        res.status(500).json({ erro: 'Erro ao carregar os funcionários.' });
+    }
 });
 
+// GET /publico/produtos -> produtos disponíveis para pedido
+// Só mostra os ativos, com estoque e que não estão vencidos
 router.get('/publico/produtos', async (req, res) => {
     try {
         const { rows } = await pool.query(
@@ -40,6 +52,8 @@ router.get('/publico/produtos', async (req, res) => {
     }
 });
 
+// POST /publico -> funcionário faz um pedido de material
+// O pedido fica PENDENTE e NÃO mexe no estoque ainda (só quando o almoxarifado atender)
 router.post('/publico', async (req, res) => {
     const matricula = String(req.body?.matricula || '').trim();
     const idProduto = Number(req.body?.id_produto);
@@ -52,6 +66,7 @@ router.post('/publico', async (req, res) => {
     }
 
     try {
+        // 1) Confere se a matrícula existe e o funcionário está ativo
         const func = (await pool.query(
             'SELECT id_funcionario, nome, ativo FROM funcionario WHERE matricula = $1',
             [matricula]
@@ -59,6 +74,7 @@ router.post('/publico', async (req, res) => {
         if (!func) return res.status(404).json({ erro: 'Matrícula não encontrada.' });
         if (!func.ativo) return res.status(409).json({ erro: 'Funcionário inativo.' });
 
+        // 2) Confere se o produto está disponível, dentro da validade e com estoque suficiente
         const prod = (await pool.query(
             `SELECT nome, ativo, estoque_atual,
               (validade IS NOT NULL AND validade < CURRENT_DATE) AS vencido
@@ -71,6 +87,7 @@ router.post('/publico', async (req, res) => {
             return res.status(409).json({ erro: `Quantidade indisponível. Disponível: ${prod.estoque_atual}.` });
         }
 
+        // 3) Limite de 10 pedidos pendentes por funcionário (evita abuso/spam)
         const { total } = (await pool.query(
             `SELECT COUNT(*)::int AS total FROM movimentacao
         WHERE id_func_solicitante = $1 AND operacao = 'SAIDA' AND status = 'PENDENTE'`,
@@ -80,6 +97,7 @@ router.post('/publico', async (req, res) => {
             return res.status(429).json({ erro: 'Você já tem 10 pedidos pendentes. Aguarde o atendimento.' });
         }
 
+        // 4) Grava o pedido como uma SAÍDA PENDENTE
         const { rows } = await pool.query(
             `INSERT INTO movimentacao (id_produto, id_func_solicitante, quantidade, operacao, status)
        VALUES ($1, $2, $3, 'SAIDA', 'PENDENTE')
@@ -99,6 +117,7 @@ router.post('/publico', async (req, res) => {
     }
 });
 
+// GET /publico/minhas?matricula=... -> últimos 20 pedidos do funcionário e seus status
 router.get('/publico/minhas', async (req, res) => {
     const matricula = String(req.query.matricula || '').trim();
     if (!matricula) return res.status(400).json({ erro: 'Informe sua matrícula.' });
@@ -128,8 +147,15 @@ router.get('/publico/minhas', async (req, res) => {
     }
 });
 
+// ============================================================
+// ROTAS PROTEGIDAS (com login)
+// Daqui para baixo, só ADMINISTRADOR e ALMOXARIFADO acessam
+// ============================================================
 router.use(autenticar, exigirPerfil('ADMINISTRADOR', 'ALMOXARIFADO'));
 
+// GET / -> lista as solicitações para o almoxarifado
+// Padrão: só PENDENTES (as mais antigas primeiro, para atender por ordem de chegada)
+// status=TODAS mostra tudo (as mais recentes primeiro)
 router.get('/', async (req, res) => {
     const status = (req.query.status || 'PENDENTE').toUpperCase();
     const val = [];
@@ -142,6 +168,7 @@ router.get('/', async (req, res) => {
     const ordem = status === 'PENDENTE' ? 'ASC' : 'DESC';
 
     try {
+        // Traz o pedido com produto, quem solicitou, quem retirou e quem atendeu
         const { rows } = await pool.query(
             `SELECT m.id_movimentacao, m.status, m.quantidade,
               m.data_hora AS data_pedido, m.data_conclusao,
@@ -165,6 +192,8 @@ router.get('/', async (req, res) => {
     }
 });
 
+// Executa uma ação dentro de uma TRANSAÇÃO (tudo ou nada):
+// deu certo -> COMMIT | deu erro -> ROLLBACK (desfaz tudo)
 async function transacao(res, acao) {
     const cliente = await pool.connect();
     try {
@@ -175,6 +204,7 @@ async function transacao(res, acao) {
     } catch (erro) {
         await cliente.query('ROLLBACK');
         if (erro instanceof ErroNegocio) return res.status(erro.status).json({ erro: erro.message });
+        // 23514 = violou regra CHECK do banco (ex.: estoque ficaria negativo)
         if (erro.code === '23514') {
             return res.status(409).json({ erro: 'Operação inválida para o estoque atual.' });
         }
@@ -185,11 +215,14 @@ async function transacao(res, acao) {
     }
 }
 
+// POST /:id/atender -> almoxarifado entrega o material pedido
+// Conclui a solicitação e AGORA sim baixa o estoque
 router.post('/:id/atender', async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ erro: 'Id inválido.' });
 
     await transacao(res, async (c) => {
+        // 1) Busca e trava a solicitação (FOR UPDATE evita atender a mesma duas vezes)
         const sol = (await c.query(
             `SELECT id_produto, quantidade, status, id_func_solicitante
          FROM movimentacao
@@ -202,11 +235,13 @@ router.post('/:id/atender', async (req, res) => {
             throw new ErroNegocio(409, 'Esta solicitação já foi atendida ou cancelada.');
         }
 
+        // Quem retira pode ser outra pessoa; se não informar, é o próprio solicitante
         const idRetirada = req.body?.id_func_retirada
             ? Number(req.body.id_func_retirada)
             : sol.id_func_solicitante;
         if (!Number.isInteger(idRetirada)) throw new ErroNegocio(400, 'Funcionário inválido.');
 
+        // 2) Trava o produto e confere de novo (o estoque pode ter mudado desde o pedido)
         const prod = (await c.query(
             `SELECT ativo, estoque_atual,
               (validade IS NOT NULL AND validade < CURRENT_DATE) AS vencido
@@ -219,6 +254,7 @@ router.post('/:id/atender', async (req, res) => {
             throw new ErroNegocio(409, `Estoque insuficiente. Disponível: ${prod.estoque_atual}.`);
         }
 
+        // 3) Confere quem está retirando e pega o setor dele
         const func = (await c.query(
             'SELECT setor, ativo FROM funcionario WHERE id_funcionario = $1',
             [idRetirada]
@@ -226,6 +262,7 @@ router.post('/:id/atender', async (req, res) => {
         if (!func) throw new ErroNegocio(404, 'Funcionário não encontrado.');
         if (!func.ativo) throw new ErroNegocio(409, 'Funcionário inativo.');
 
+        // 4) Marca a solicitação como CONCLUIDA, registrando quem atendeu e quem retirou
         await c.query(
             `UPDATE movimentacao
           SET status = 'CONCLUIDA', id_responsavel = $1, id_func_retirada = $2,
@@ -233,6 +270,7 @@ router.post('/:id/atender', async (req, res) => {
         WHERE id_movimentacao = $4`,
             [req.usuario.id, idRetirada, func.setor, id]
         );
+        // 5) Baixa o estoque
         const novo = await c.query(
             `UPDATE produto SET estoque_atual = estoque_atual - $1
         WHERE id_produto = $2 RETURNING estoque_atual`,
@@ -243,6 +281,8 @@ router.post('/:id/atender', async (req, res) => {
     });
 });
 
+// POST /:id/cancelar -> cancela uma solicitação pendente (não mexe no estoque)
+// O WHERE já garante que só cancela se ainda estiver PENDENTE
 router.post('/:id/cancelar', async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ erro: 'Id inválido.' });

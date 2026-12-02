@@ -1,3 +1,10 @@
+<!-- ============================================================
+     Tela LISTA DE PRODUTOS
+     Mostra os produtos com busca e filtros (grupo, tipo,
+     situação e estoque baixo), destaques de validade e
+     estoque, e as ações Editar e Desativar/Reativar.
+     ============================================================ -->
+
 <script setup>
 import { ref, watch, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
@@ -7,15 +14,18 @@ import Topo from '../components/Topo.vue';
 const route = useRoute();
 
 const produtos = ref([]);
-const grupos = ref([]);
+const grupos = ref([]);    // opções do filtro de grupo
+// Valores dos filtros
 const busca = ref('');
-const grupo = ref(route.query.grupo || ''); 
+// Se veio da tela de Grupos (clicando no número de produtos), já abre filtrado pelo grupo
+const grupo = ref(route.query.grupo || '');
 const tipo = ref('');
 const situacao = ref('');
 const soBaixo = ref(false);
 const erro = ref('');
 const carregando = ref(false);
 
+// Busca os produtos na API, enviando só os filtros preenchidos
 async function carregar() {
     erro.value = '';
     carregando.value = true;
@@ -36,6 +46,7 @@ async function carregar() {
     }
 }
 
+// Ativa ou desativa o produto (pede confirmação) e recarrega a lista
 async function alternarAtivo(prod) {
     const acao = prod.ativo ? 'desativar' : 'reativar';
     if (!confirm(`Deseja ${acao} "${prod.nome}"?`)) return;
@@ -48,10 +59,13 @@ async function alternarAtivo(prod) {
     }
 }
 
+// Converte AAAA-MM-DD para DD/MM/AAAA
 function formatarData(iso) {
     return iso ? iso.split('-').reverse().join('/') : '—';
 }
 
+// Devolve a classe CSS da validade:
+// 'vencido' (já venceu), 'proximo' (vence em até 30 dias) ou '' (normal)
 function situacaoValidade(iso) {
     if (!iso) return '';
     const dias = Math.floor((new Date(iso + 'T00:00:00') - new Date().setHours(0, 0, 0, 0)) / 86400000);
@@ -60,13 +74,16 @@ function situacaoValidade(iso) {
     return '';
 }
 
+// Busca com espera (debounce): só consulta 300 ms depois que o usuário para de digitar
 let espera;
 watch(busca, () => {
     clearTimeout(espera);
     espera = setTimeout(carregar, 300);
 });
+// Os outros filtros recarregam na hora
 watch([grupo, tipo, situacao, soBaixo], carregar);
 
+// Ao abrir a tela: carrega os grupos do filtro e depois os produtos
 onMounted(async () => {
     try {
         const { data } = await api.get('/grupos');
@@ -87,6 +104,7 @@ onMounted(async () => {
             <router-link to="/produtos/novo" class="botao">+ Novo produto</router-link>
         </div>
 
+        <!-- Filtros -->
         <div class="filtros">
             <input v-model="busca" placeholder="Buscar por nome ou código" />
             <select v-model="grupo">
@@ -130,23 +148,27 @@ onMounted(async () => {
                         <td>{{ p.grupo }}</td>
                         <td>{{ p.tipo === 'EPI' ? 'EPI' : 'Material' }}</td>
                         <td>{{ p.tamanho || '—' }}</td>
+                        <!-- Validade em vermelho (vencido) ou laranja (vence em breve) -->
                         <td :class="situacaoValidade(p.validade)">
                             {{ formatarData(p.validade) }}
                             <small v-if="situacaoValidade(p.validade) === 'vencido'"> (vencido)</small>
                             <small v-else-if="situacaoValidade(p.validade) === 'proximo'"> (vence em breve)</small>
                         </td>
+                        <!-- Estoque em vermelho, com o mínimo, se estiver abaixo -->
                         <td :class="{ baixo: p.estoque_baixo }">
                             {{ p.estoque_atual }} {{ p.unidade_medida }}
                             <small v-if="p.estoque_baixo"> (mín. {{ p.estoque_min }})</small>
                         </td>
+                        <!-- Selo verde (Ativo) ou vermelho (Inativo) -->
                         <td>
                             <span :class="['selo', p.ativo ? 'ativo' : 'inativo']">{{ p.ativo ? 'Ativo' : 'Inativo'
-                                }}</span>
+                            }}</span>
                         </td>
+                        <!-- Ações da linha -->
                         <td class="acoes">
                             <router-link :to="`/produtos/${p.id_produto}`" class="link">Editar</router-link>
                             <button class="link" @click="alternarAtivo(p)">{{ p.ativo ? 'Desativar' : 'Reativar'
-                                }}</button>
+                            }}</button>
                         </td>
                     </tr>
                     <tr v-if="!carregando && produtos.length === 0">
@@ -158,6 +180,7 @@ onMounted(async () => {
     </main>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
 .conteudo {
     padding: 24px 20px;
@@ -193,6 +216,7 @@ select {
     background: #fff;
 }
 
+/* Campo de busca ocupa o espaço que sobrar */
 .filtros>input:first-child {
     flex: 1;
     min-width: 220px;
@@ -244,6 +268,7 @@ tr+tr td {
     border-top: 1px solid #e5e7eb;
 }
 
+/* Destaques: vermelho = estoque baixo ou vencido, laranja = vence em breve */
 td.baixo {
     color: #b91c1c;
     font-weight: 600;
@@ -263,6 +288,7 @@ small {
     font-weight: 400;
 }
 
+/* Selo arredondado de situação */
 .selo {
     padding: 3px 10px;
     border-radius: 999px;
@@ -285,6 +311,7 @@ small {
     white-space: nowrap;
 }
 
+/* Editar e Desativar com aparência de link */
 a.link,
 button.link {
     background: none;

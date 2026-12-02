@@ -3,11 +3,17 @@ import { pool } from '../db.js';
 import { autenticar, exigirPerfil } from '../middleware/auth.js';
 
 const router = Router();
+
+// Permissões: COMPRAS só consulta; ADMINISTRADOR e ALMOXARIFADO podem alterar
 const verEstoque = exigirPerfil('ADMINISTRADOR', 'ALMOXARIFADO', 'COMPRAS');
 const gerenciar = exigirPerfil('ADMINISTRADOR', 'ALMOXARIFADO');
 
+// Todas as rotas daqui exigem login
 router.use(autenticar);
 
+// Lê e limpa os dados do produto vindos do front-end e valida os campos.
+// Usada tanto no cadastro quanto na alteração.
+// Retorna o produto tratado (p) e uma mensagem de erro, se houver.
 function lerProduto(body) {
     const b = body || {};
     const p = {
@@ -17,16 +23,18 @@ function lerProduto(body) {
         descricao: (b.descricao || '').trim() || null,
         tipo: b.tipo,
         unidade_medida: (b.unidade_medida || '').trim(),
-        estoque_min: Number(b.estoque_min ?? 0),
+        estoque_min: Number(b.estoque_min ?? 0), // se não vier, assume 0
         tamanho: null,
         validade: null,
     };
 
+    // Tamanho e validade só valem para EPI; MATERIAL fica com esses campos nulos
     if (p.tipo === 'EPI') {
         p.tamanho = (b.tamanho || '').trim() || null;
         p.validade = b.validade || null;
     }
 
+    // Validações (para no primeiro erro encontrado)
     let erro = null;
     if (!p.codigo || !p.nome || !p.unidade_medida) erro = 'Informe código, nome e unidade de medida.';
     else if (!Number.isInteger(p.id_grupo)) erro = 'Selecione o grupo.';
@@ -36,6 +44,8 @@ function lerProduto(body) {
     return { p, erro };
 }
 
+// Trata os erros do banco no cadastro/alteração com mensagens amigáveis
+// 23505 = código duplicado | 23503 = grupo que não existe
 function erroBanco(erro, res, mensagemPadrao) {
     if (erro.code === '23505') return res.status(409).json({ erro: 'Já existe um produto com este código.' });
     if (erro.code === '23503') return res.status(400).json({ erro: 'Grupo inválido.' });
@@ -43,11 +53,14 @@ function erroBanco(erro, res, mensagemPadrao) {
     return res.status(500).json({ erro: mensagemPadrao });
 }
 
+// GET / -> lista produtos com filtros opcionais
+// busca (nome/código), grupo, tipo, ativo e baixo (só abaixo do mínimo)
 router.get('/', verEstoque, async (req, res) => {
     const { busca, grupo, tipo, ativo, baixo } = req.query;
     const cond = [];
     const val = [];
 
+    // Monta o WHERE conforme os filtros enviados
     if (busca) {
         val.push(`%${busca}%`);
         cond.push(`(p.nome ILIKE $${val.length} OR p.codigo ILIKE $${val.length})`);
@@ -69,6 +82,7 @@ router.get('/', verEstoque, async (req, res) => {
     const where = cond.length ? `WHERE ${cond.join(' AND ')}` : '';
 
     try {
+        // Traz o produto com o nome do grupo e um campo indicando se está com estoque baixo
         const { rows } = await pool.query(
             `SELECT p.id_produto, p.codigo, p.nome, p.tipo, p.unidade_medida,
               p.tamanho, p.validade, p.estoque_atual, p.estoque_min, p.ativo,
@@ -87,6 +101,7 @@ router.get('/', verEstoque, async (req, res) => {
     }
 });
 
+// GET /:id -> busca um produto específico (usado na tela de edição)
 router.get('/:id', verEstoque, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ erro: 'Id inválido.' });
@@ -106,6 +121,9 @@ router.get('/:id', verEstoque, async (req, res) => {
     }
 });
 
+// POST / -> cadastra um novo produto
+// Obs.: o estoque_atual não é informado aqui; ele começa com o valor padrão do banco
+// e só muda pelas movimentações (entrada/saída)
 router.post('/', gerenciar, async (req, res) => {
     const { p, erro } = lerProduto(req.body);
     if (erro) return res.status(400).json({ erro });
@@ -125,6 +143,7 @@ router.post('/', gerenciar, async (req, res) => {
     }
 });
 
+// PUT /:id -> altera os dados de um produto (também não mexe no estoque_atual)
 router.put('/:id', gerenciar, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ erro: 'Id inválido.' });
@@ -149,6 +168,8 @@ router.put('/:id', gerenciar, async (req, res) => {
     }
 });
 
+// PATCH /:id/ativo -> ativa ou desativa um produto
+// (não exclui, para manter o histórico de movimentações)
 router.patch('/:id/ativo', gerenciar, async (req, res) => {
     const id = Number(req.params.id);
     const { ativo } = req.body || {};

@@ -1,3 +1,10 @@
+<!-- ============================================================
+     Tela PÚBLICA de SOLICITAR PRODUTO
+     Usada pelo funcionário (sem login) para pedir material ao
+     almoxarifado. Usa as rotas /api/solicitacoes/publico.
+     O pedido fica PENDENTE até o almoxarifado atender.
+     ============================================================ -->
+
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
@@ -8,6 +15,7 @@ const router = useRouter();
 const funcionarios = ref([]);
 const produtos = ref([]);
 
+// Campos do formulário
 const matricula = ref('');
 const idProduto = ref('');
 const quantidade = ref(1);
@@ -17,23 +25,30 @@ const sucesso = ref('');
 const carregando = ref(true);
 const salvando = ref(false);
 
+// Produto escolhido (para mostrar o estoque disponível)
+// O select guarda o id como texto, por isso o Number() na comparação
 const produtoSelecionado = computed(() => {
     return produtos.value.find(
         p => p.id_produto === Number(idProduto.value)
     );
 });
 
+// Agrupa os funcionários por setor para montar o select com grupos (optgroup)
+// Resultado: [ ['Produção', [...]], ['Manutenção', [...]], ... ]
+// Quem não tem setor cai no grupo "Sem setor"
 const funcionariosPorSetor = computed(() => {
     const mapa = {};
     for (const f of funcionarios.value) (mapa[f.setor || 'Sem setor'] ||= []).push(f);
     return Object.entries(mapa);
 });
 
+// Volta para a página anterior; se não houver, vai para o login
 function voltar() {
     if (window.history.state?.back) router.back();
     else router.push({ name: 'login' });
 }
 
+// Busca os funcionários ativos (rota pública, sem token)
 async function carregarFuncionarios() {
     try {
         const { data } = await api.get('/solicitacoes/publico/funcionarios');
@@ -44,6 +59,7 @@ async function carregarFuncionarios() {
     }
 }
 
+// Busca os produtos disponíveis (ativos, com estoque e dentro da validade)
 async function carregarProdutos() {
     try {
         const { data } = await api.get('/solicitacoes/publico/produtos');
@@ -54,6 +70,7 @@ async function carregarProdutos() {
     }
 }
 
+// Carrega funcionários e produtos ao mesmo tempo
 async function carregar() {
     carregando.value = true;
     erro.value = '';
@@ -66,10 +83,12 @@ async function carregar() {
     carregando.value = false;
 }
 
+// Envia o pedido
 async function solicitar() {
     erro.value = '';
     sucesso.value = '';
 
+    // Validações na tela antes de enviar (a API valida de novo)
     if (!matricula.value) {
         erro.value = 'Selecione seu nome.';
         return;
@@ -104,11 +123,14 @@ async function solicitar() {
         sucesso.value =
             `Solicitação registrada com sucesso! Pedido de ${data.produto}, quantidade: ${data.quantidade}.`;
 
+        // Limpa produto e quantidade, mas mantém o funcionário
+        // (facilita fazer vários pedidos seguidos)
         idProduto.value = '';
         quantidade.value = 1;
 
         await carregarProdutos();
     } catch (e) {
+        // Ex.: "Matrícula não encontrada" ou "Você já tem 10 pedidos pendentes"
         erro.value = e.response?.data?.erro ||
             'Não foi possível registrar a solicitação.';
     } finally {
@@ -120,6 +142,7 @@ onMounted(carregar);
 </script>
 
 <template>
+    <!-- Página pública: não usa o componente Topo (menu), pois não há usuário logado -->
     <main class="pagina">
 
         <div class="cartao">
@@ -152,6 +175,7 @@ onMounted(carregar);
 
             <form v-else @submit.prevent="solicitar">
 
+                <!-- Funcionário: select agrupado por setor (optgroup) -->
                 <div class="campo">
                     <label for="funcionario">
                         Funcionário
@@ -172,6 +196,7 @@ onMounted(carregar);
                     </small>
                 </div>
 
+                <!-- Produto (o value é texto, por isso o String()) -->
                 <div class="campo">
                     <label for="produto">
                         Produto
@@ -191,6 +216,7 @@ onMounted(carregar);
                     </small>
                 </div>
 
+                <!-- Estoque disponível do produto escolhido -->
                 <div v-if="produtoSelecionado" class="estoque">
                     <span>Estoque disponível:</span>
 
@@ -200,6 +226,7 @@ onMounted(carregar);
                     </strong>
                 </div>
 
+                <!-- Quantidade: o máximo do campo é o estoque disponível -->
                 <div class="campo">
                     <label for="quantidade">
                         Quantidade
@@ -209,6 +236,7 @@ onMounted(carregar);
                         :max="produtoSelecionado?.estoque_atual" required />
                 </div>
 
+                <!-- Botão desativado enquanto envia ou se não houver funcionários/produtos -->
                 <button type="submit" class="botao" :disabled="salvando ||
                     !funcionarios.length ||
                     !produtos.length">
@@ -222,7 +250,9 @@ onMounted(carregar);
     </main>
 </template>
 
+<!-- Estilos só desta tela (tema escuro) -->
 <style scoped>
+/* Fundo escuro ocupando a tela inteira, cartão centralizado */
 .pagina {
     min-height: 100vh;
     padding: 40px 20px;
@@ -311,6 +341,7 @@ input {
     transition: 0.2s;
 }
 
+/* Borda azul com brilho no campo selecionado */
 select:focus,
 input:focus {
     border-color: #3b82f6;
@@ -326,6 +357,7 @@ select option {
     color: #f1f5f9;
 }
 
+/* Nome do setor (grupo) em laranja dentro do select */
 select optgroup {
     background: #162238;
     color: #f59e0b;
@@ -345,6 +377,7 @@ small {
     font-size: 0.8rem;
 }
 
+/* Caixa do estoque disponível */
 .estoque {
     display: flex;
     justify-content: space-between;
@@ -422,6 +455,7 @@ small {
     cursor: not-allowed;
 }
 
+/* Ajustes para celular */
 @media (max-width: 600px) {
     .pagina {
         padding: 20px 12px;

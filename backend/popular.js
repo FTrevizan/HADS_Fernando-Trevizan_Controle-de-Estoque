@@ -1,14 +1,28 @@
+// ============================================================
+// Script para POPULAR o banco com dados de teste
+// (funcionários, grupos, produtos e movimentações fictícias).
+// Uso:
+//   node popular.js          -> cria os dados de teste
+//   node popular.js limpar   -> apaga os dados de teste
+// ============================================================
+
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { pool } from './db.js';
 
+// Modo informado no terminal ("limpar" ou nada)
 const modo = process.argv[2];
 
+// Funções auxiliares:
+// sorteio -> pega um item aleatório de uma lista
+// inteiro -> número aleatório entre min e max
+// dia     -> data daqui a "n" dias no formato AAAA-MM-DD (n negativo = no passado)
 const sorteio = (lista) => lista[Math.floor(Math.random() * lista.length)];
 const inteiro = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
 const dia = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 
 
+// Funcionários fictícios separados por setor
 const setores = {
     'Produção': ['Carlos Silva', 'Mariana Souza', 'João Pereira', 'Fernanda Lima', 'Ricardo Alves', 'Patrícia Gomes'],
     'Manutenção': ['Roberto Santos', 'Anderson Costa', 'Paulo Ribeiro', 'Luciana Martins', 'Marcos Oliveira'],
@@ -18,6 +32,7 @@ const setores = {
     'Administrativo': ['Gustavo Pinto', 'Daniela Cardoso', 'Thiago Ramos'],
 };
 
+// Grupos de produtos (nome: descrição)
 const grupos = {
     'EPI': 'Equipamentos de proteção individual',
     'Limpeza': 'Produtos de limpeza e higiene',
@@ -27,6 +42,13 @@ const grupos = {
 };
 
 
+// P() cria um produto de teste:
+// codigo, nome, grupo, tipo, unidade, estoque mínimo, quantidade da entrada inicial
+// extras opcionais:
+//   tam    -> tamanho (EPI)
+//   val    -> validade em dias a partir de hoje (negativo = já vencido)
+//   baixo  -> força o produto a terminar abaixo do estoque mínimo
+//   parado -> produto sem nenhuma movimentação (para o relatório "sem movimentação")
 const P = (codigo, nome, grupo, tipo, un, min, ent, extra = {}) => ({ codigo, nome, grupo, tipo, un, min, ent, ...extra });
 const produtos = [
     P('1001', 'Luva de proteção', 'EPI', 'EPI', 'par', 10, 40, { tam: 'P', val: 400 }),
@@ -74,9 +96,11 @@ const produtos = [
     P('5007', 'Marcador de texto', 'Escritório', 'MATERIAL', 'unidade', 10, 40),
 ];
 
+// Transforma o objeto "setores" em uma lista simples de { nome, setor }
 const nomesFuncionarios = Object.entries(setores).flatMap(([setor, nomes]) =>
     nomes.map((nome) => ({ nome, setor }))
 );
+// Matrículas usadas nos testes (1001, 1002...) + os 2 usuários de login (9001 e 9002)
 const matriculasTeste = [
     ...nomesFuncionarios.map((_, i) => String(1001 + i)),
     '9001',
@@ -85,6 +109,9 @@ const matriculasTeste = [
 const codigosTeste = produtos.map((p) => p.codigo);
 
 
+// ---------- MODO LIMPAR ----------
+// Apaga os dados de teste na ordem certa:
+// primeiro as movimentações (que dependem de produto/funcionário), depois produtos e funcionários
 if (modo === 'limpar') {
     const func = `(SELECT id_funcionario FROM funcionario WHERE matricula = ANY($1) OR matricula LIKE 'T%')`;
     const prod = `(SELECT id_produto FROM produto WHERE codigo = ANY($2) OR codigo LIKE 'T-%')`;
@@ -108,6 +135,9 @@ if (modo === 'limpar') {
     process.exit(0);
 }
 
+// ---------- VERIFICAÇÃO DE SEGURANÇA ----------
+// Antes de criar, confere se já existem registros com os mesmos códigos/matrículas,
+// para não duplicar nem misturar com dados reais
 const { rows: ocupados } = await pool.query(
     `SELECT
      (SELECT COUNT(*) FROM produto WHERE codigo = ANY($1) OR codigo LIKE 'T-%')::int AS produtos,
@@ -122,10 +152,13 @@ if (ocupados[0].produtos + ocupados[0].funcionarios > 0) {
     process.exit(1);
 }
 
+// ---------- CRIAÇÃO DOS DADOS ----------
+// Tudo dentro de uma transação: se der erro no meio, nada é gravado
 const client = await pool.connect();
 try {
     await client.query('BEGIN');
 
+    // 1) Funcionários comuns (sem login)
     for (let i = 0; i < nomesFuncionarios.length; i += 1) {
         const { nome, setor } = nomesFuncionarios[i];
         await client.query(
@@ -133,6 +166,7 @@ try {
             [String(1001 + i), nome, setor]
         );
     }
+    // 2) Dois usuários com login para testar os perfis (senha: teste123)
     const hash = await bcrypt.hash('teste123', 10);
     await client.query(
         `INSERT INTO funcionario (matricula, nome, setor, login, senha_hash, perfil)
@@ -141,26 +175,33 @@ try {
         [hash]
     );
 
+    // Funcionários que vão "retirar" material nas movimentações simuladas
     const { rows: funcs } = await client.query(
         `SELECT id_funcionario, setor FROM funcionario
       WHERE matricula = ANY($1) AND matricula NOT IN ('9001', '9002') AND ativo`,
         [matriculasTeste]
     );
+    // O almoxarife de teste é quem registra todas as movimentações
     const responsavel = (await client.query(
         `SELECT id_funcionario FROM funcionario WHERE matricula = '9001'`
     )).rows[0].id_funcionario;
 
+    // 3) Grupos (ON CONFLICT DO NOTHING = se já existir, ignora)
     for (const [nome, descricao] of Object.entries(grupos)) {
         await client.query(
             `INSERT INTO grupo_produto (nome, descricao) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
             [nome, descricao]
         );
     }
+    // Mapa nome do grupo -> id, para usar no cadastro dos produtos
     const mapaGrupos = {};
     for (const g of (await client.query('SELECT id_grupo, nome FROM grupo_produto')).rows) {
         mapaGrupos[g.nome] = g.id_grupo;
     }
 
+    // 4) Produtos
+    // Começam com estoque 0 (o estoque vem das entradas simuladas),
+    // exceto os "parados", que já começam com estoque e nunca se movimentam
     for (const p of produtos) {
         const r = await client.query(
             `INSERT INTO produto (id_grupo, codigo, nome, tipo, unidade_medida, estoque_atual, estoque_min, tamanho, validade)
@@ -168,11 +209,13 @@ try {
             [mapaGrupos[p.grupo], p.codigo, p.nome, p.tipo, p.un, p.parado ? p.ent : 0, p.min,
             p.tam ?? null, p.val !== undefined ? dia(p.val) : null]
         );
+        // Guarda no próprio objeto o id e o estoque, para controlar durante a simulação
         p.id = r.rows[0].id_produto;
         p.estoque = p.parado ? p.ent : 0;
         p.vencido = p.val !== undefined && p.val < 0;
     }
 
+    // Registra uma ENTRADA com data "x dias atrás"
     const entrada = (p, qtd, dias) =>
         client.query(
             `INSERT INTO movimentacao (id_produto, id_responsavel, quantidade, operacao, status, data_hora, data_conclusao)
@@ -181,6 +224,8 @@ try {
             [p.id, responsavel, qtd, dias]
         );
 
+    // Registra uma SAÍDA com data no passado, funcionário sorteado
+    // e 30% de chance de ter um solicitante diferente de quem retirou
     async function saida(p, qtd, dias) {
         const retirou = sorteio(funcs);
         const pediu = Math.random() < 0.3 ? sorteio(funcs) : null;
@@ -196,12 +241,16 @@ try {
         p.estoque -= qtd;
     }
 
+    // 5) Entrada inicial de todos os produtos (há cerca de 50 a 55 dias)
     const comMovimento = produtos.filter((p) => !p.parado);
     for (const p of comMovimento) {
         await entrada(p, p.ent, inteiro(50, 55));
         p.estoque = p.ent;
     }
 
+    // 6) Cerca de 170 saídas aleatórias nos últimos 44 dias (vencidos não saem)
+    // O "** 1.8" faz os primeiros produtos da lista saírem mais que os outros,
+    // deixando o relatório de consumo mais realista
     const movimentaveis = comMovimento.filter((p) => !p.vencido);
     for (let i = 0; i < 170; i += 1) {
         const p = movimentaveis[Math.floor(Math.random() ** 1.8 * movimentaveis.length)];
@@ -210,6 +259,7 @@ try {
         await saida(p, inteiro(1, Math.min(limite, p.estoque)), inteiro(0, 44));
     }
 
+    // 7) Força os produtos marcados como "baixo" a ficarem abaixo do estoque mínimo
     for (const p of movimentaveis.filter((x) => x.baixo)) {
         while (p.estoque >= p.min && p.estoque > 0) {
             const q = Math.min(Math.max(p.estoque - Math.max(p.min - 2, 0), 1), 6);
@@ -217,6 +267,7 @@ try {
         }
     }
 
+    // 8) Pedidos feitos pelos funcionários: 8 pendentes e 2 cancelados
     const disponiveis = movimentaveis.filter((p) => p.estoque >= 2);
     const pedido = (status, horas) => {
         const p = sorteio(disponiveis);
@@ -229,6 +280,7 @@ try {
     for (let i = 0; i < 8; i += 1) await pedido('PENDENTE', inteiro(1, 70));
     for (let i = 0; i < 2; i += 1) await pedido('CANCELADA', inteiro(24, 200));
 
+    // 9) Grava o estoque final calculado de cada produto (bate com as movimentações)
     for (const p of produtos) {
         await client.query('UPDATE produto SET estoque_atual = $1 WHERE id_produto = $2', [p.estoque, p.id]);
     }

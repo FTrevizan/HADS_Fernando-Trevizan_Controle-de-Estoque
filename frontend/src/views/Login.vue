@@ -1,3 +1,10 @@
+<!-- ============================================================
+     Tela de LOGIN
+     Envia login e senha para POST /api/auth/login.
+     Se der certo, salva o token e os dados do usuário no
+     navegador e vai para a tela inicial.
+     ============================================================ -->
+
 <script setup>
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -8,8 +15,9 @@ const login = ref('');
 const senha = ref('');
 const erro = ref('');
 const carregando = ref(false);
-const verSenha = ref(false);
+const verSenha = ref(false);   // controla o botão Mostrar/Ocultar senha
 
+// Faz o login na API
 async function entrar() {
   erro.value = '';
   carregando.value = true;
@@ -18,10 +26,12 @@ async function entrar() {
       login: login.value,
       senha: senha.value,
     });
+    // Guarda o token (usado em todas as próximas requisições) e os dados do usuário
     localStorage.setItem('token', data.token);
     localStorage.setItem('usuario', JSON.stringify(data.usuario));
     router.push({ name: 'home' });
   } catch (e) {
+    // Mensagem da API (ex.: "Login ou senha inválidos") ou erro de conexão
     erro.value = e.response?.data?.erro || 'Não foi possível conectar ao servidor.';
   } finally {
     carregando.value = false;
@@ -31,6 +41,7 @@ async function entrar() {
 
 <template>
   <div class="pagina">
+    <!-- @submit.prevent: Enter ou clique em Entrar chamam entrar() sem recarregar a página -->
     <form class="cartao" @submit.prevent="entrar">
       <header class="cabecalho">
         <h1>Controle de <span>Estoque</span></h1>
@@ -42,6 +53,8 @@ async function entrar() {
         <input v-model.trim="login" placeholder="Digite seu login" autocomplete="username" autofocus />
       </label>
 
+      <!-- Campo de senha: é do tipo "text", mas fica escondido com a classe "oculta" (bolinhas).
+           O botão alterna entre mostrar e ocultar. -->
       <label>
         <span class="rotulo">Senha</span>
         <div class="campo-senha">
@@ -55,6 +68,7 @@ async function entrar() {
 
       <p v-if="erro" class="erro">{{ erro }}</p>
 
+      <!-- Botão desativado enquanto carrega ou se login/senha estiverem vazios -->
       <button class="entrar" :disabled="carregando || !login || !senha">
         {{ carregando ? 'Entrando...' : 'Entrar' }}
       </button>
@@ -62,7 +76,9 @@ async function entrar() {
   </div>
 </template>
 
+<!-- Estilos só desta tela -->
 <style scoped>
+/* Fundo escuro com quadriculado e o cartão centralizado na tela */
 .pagina {
   min-height: 100vh;
   display: grid;
@@ -75,6 +91,7 @@ async function entrar() {
   background-size: 56px 56px;
 }
 
+/* Caixa do formulário com faixa laranja no topo */
 .cartao {
   width: 100%;
   max-width: 380px;
@@ -100,6 +117,7 @@ h1 {
   color: #ffffff;
 }
 
+/* Palavra "Estoque" em laranja */
 h1 span {
   color: #f59e0b;
 }
@@ -141,16 +159,19 @@ label {
   border-color: #cbd5e1;
 }
 
+/* Borda laranja com brilho quando o campo está selecionado */
 .cartao input:focus {
   outline: none;
   border-color: #f59e0b;
   box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.25);
 }
 
+/* Mostra a senha como bolinhas */
 .oculta {
   -webkit-text-security: disc;
 }
 
+/* Botão Mostrar/Ocultar posicionado dentro do campo, à direita */
 .campo-senha {
   position: relative;
 }
@@ -200,6 +221,7 @@ label {
   background: #d97706;
 }
 
+/* Leve efeito de "afundar" ao clicar */
 .entrar:active:not(:disabled) {
   transform: scale(0.99);
 }
