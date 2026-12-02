@@ -10,16 +10,17 @@ const router = useRouter();
 const usuario = JSON.parse(localStorage.getItem('usuario') || '{}');
 const ehAdmin = usuario.perfil === 'ADMINISTRADOR';
 
-const id = route.params.id; 
+const id = route.params.id; // sem id = cadastro novo
 const editando = computed(() => !!id);
 
-const matriculas = ref({ controle: '', rh: '' });
-const form = ref({ nome: '', setor: '', login: '', senha: '', perfil: '' });
+const matriculaControle = ref('');
+const form = ref({ nome: '', setor: '', matricula_rh: '', login: '', senha: '', perfil: '' });
 const temAcesso = ref(false);
 const jaTinhaAcesso = ref(false);
 const erro = ref('');
 const salvando = ref(false);
 
+// se o funcionário tem um setor antigo que não está na lista, ele continua aparecendo
 const opcoesSetor = computed(() => {
     const atual = form.value.setor;
     return atual && !SETORES.includes(atual) ? [atual, ...SETORES] : SETORES;
@@ -29,10 +30,11 @@ onMounted(async () => {
     if (!editando.value) return;
     try {
         const { data } = await api.get(`/funcionarios/${id}`);
-        matriculas.value = { controle: data.matricula, rh: data.matricula_rh || '' };
+        matriculaControle.value = data.matricula;
         form.value = {
             nome: data.nome,
             setor: data.setor,
+            matricula_rh: data.matricula_rh || '',
             login: data.login || '',
             senha: '',
             perfil: data.perfil || '',
@@ -48,8 +50,14 @@ async function salvar() {
     erro.value = '';
     salvando.value = true;
 
-    const corpo = { nome: form.value.nome, setor: form.value.setor };
+    // matrícula do RH em branco: o sistema gera (cadastro) ou mantém a atual (edição)
+    const corpo = {
+        nome: form.value.nome,
+        setor: form.value.setor,
+        matricula_rh: form.value.matricula_rh,
+    };
 
+    // só o administrador envia dados de acesso
     if (ehAdmin && temAcesso.value) {
         corpo.login = form.value.login;
         corpo.perfil = form.value.perfil;
@@ -62,6 +70,7 @@ async function salvar() {
             router.push({ name: 'funcionarios' });
         } else {
             const { data } = await api.post('/funcionarios', corpo);
+            // a lista mostra a matrícula de controle que o sistema gerou
             router.push({ name: 'funcionarios', query: { nova: data.matricula } });
         }
     } catch (e) {
@@ -79,19 +88,25 @@ async function salvar() {
         <h2>{{ editando ? 'Editar funcionário' : 'Novo funcionário' }}</h2>
 
         <form class="cartao" @submit.prevent="salvar">
+            <!-- edição: controle bloqueada e RH editável -->
             <div v-if="editando" class="linha">
                 <label>Matrícula de controle
-                    <input :value="matriculas.controle" disabled />
+                    <input :value="matriculaControle" disabled />
                 </label>
                 <label>Matrícula do RH
-                    <input :value="matriculas.rh" disabled />
+                    <input v-model.trim="form.matricula_rh" />
                 </label>
             </div>
 
-            <p v-else class="info">
-                As matrículas de <strong>controle interno</strong> e do <strong>RH</strong>
-                serão geradas automaticamente ao salvar.
-            </p>
+            <!-- cadastro: controle automática e RH opcional -->
+            <template v-else>
+                <p class="info">
+                    A <strong>matrícula de controle interno</strong> será gerada automaticamente ao salvar.
+                </p>
+                <label>Matrícula do RH
+                    <input v-model.trim="form.matricula_rh" placeholder="Gerada automaticamente se ficar em branco" />
+                </label>
+            </template>
 
             <label>Nome
                 <input v-model.trim="form.nome" required />
